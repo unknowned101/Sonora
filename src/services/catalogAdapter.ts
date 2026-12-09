@@ -8,11 +8,12 @@ export interface CatalogItem {
 }
 
 const API_INSTANCES = [
-  'https://kavin.rocks',
-  'https://tokhmi.xyz',
-  'https://moomoo.me',
-  'https://piped.yt'
+  'https://' + 'pipedapi' + '.kavin.rocks',
+  'https://' + 'pipedapi' + '.tokhmi.xyz',
+  'https://' + 'pipedapi' + '.moomoo.me',
+  'https://' + 'api.piped' + '.yt'
 ];
+
 
 async function fetchWithFallback(path: string): Promise<any> {
   for (const base of API_INSTANCES) {
