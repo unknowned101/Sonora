@@ -1,11 +1,11 @@
 import {useEffect,useState} from 'react';
 import {Track,PL} from './lib/types';
-import {PlayerProvider,usePlayer,playable} from './player';
+import {PlayerProvider,usePlayer} from './player';
 import {useStored} from './lib/store';
 import {fetchItems} from './services/catalogAdapter';
 import type {CatalogItem} from './services/catalogAdapter';
 import {useLyrics} from './lib/lyrics';
-import {I,Cover,List,Row,Shelf,Ask,Sheet,fmt} from './ui';
+import {I,Cover,List,Shelf,Ask,Sheet} from './ui';
 
 const go=(hash:string)=>{location.hash=hash};
 const toTrack=(item:CatalogItem):Track=>({
@@ -60,13 +60,18 @@ function Explore(){const [genre,setGenre]=useState('');
  </>;
 }
 
-function Home(){const [history]=useStored<Track[]>('history',[]),[favorites]=useStored<Track[]>('favs',[]),[playlists]=useStored<PL[]>('playlists',[]);
+function Home(){const [history]=useStored<Track[]>('history',[]),[favorites]=useStored<Track[]>('favs',[]),[playlists]=useStored<PL[]>('playlists',[]),[recommended,setRecommended]=useState<Track[]>([]);
+ useEffect(()=>{let active=true;
+  fetchItems('top music hits').then(items=>{if(active)setRecommended(items.map(toTrack))}).catch(()=>{if(active)setRecommended([])});
+  return()=>{active=false};
+ },[]);
  const hour=new Date().getHours(),greeting=hour<12?'Buenos días':hour<20?'Buenas tardes':'Buenas noches';
  return <><header className="top"><h1>{greeting}</h1><button className="ic" aria-label="Ajustes" onClick={()=>go('#/settings')}><I n="gear"/></button></header>
   <div className="quick"><button onClick={()=>go('#/library')}><span className="qfav"><I n="heart" fill s={20}/></span>Favoritas<small>{favorites.length}</small></button>
    {playlists.slice(0,5).map(list=><button key={list.id} onClick={()=>go('#/library')}><Cover src={list.tracks[0]?.cover} s={48} t={list.name} r={4}/>{list.name}</button>)}
   </div>
   <Shelf title="Volver a escuchar" items={history.slice(0,12)}/>
+  <Shelf title="Recomendadas" items={recommended}/>
   {favorites.length>0&&<section><h2>Favoritas</h2><List items={favorites}/></section>}
  </>;
 }

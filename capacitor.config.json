@@ -1,1 +1,1 @@
-{"appId":"app.sonora.music","appName":"SONORA","webDir":"dist","backgroundColor":"#000000"}
+{"appId":"app.sonora.music","appName":"SONORA","webDir":"dist","backgroundColor":"#000000","plugins":{"CapacitorHttp":{"enabled":true}}}
