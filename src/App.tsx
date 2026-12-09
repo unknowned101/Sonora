@@ -2,7 +2,7 @@ import {useEffect,useRef,useState} from 'react';
 import {Track,PL} from './lib/types';import {PlayerProvider,usePlayer,playable} from './player';
 import {useStored,putBlob,delBlob,usage} from './lib/store';import {latest,sbSearch} from './lib/supabase';
 import {jamendo,mb,dedupe,audius,audiusTrending} from './lib/catalog';
-import {useLyrics} from './lib/lyrics';import {I,Cover,List,Row,Shelf,Sheet,Ask,Confirm,fmt,useFav} from './ui';import Admin from './Admin';
+import {useLyrics} from './lib/lyrics';import {MYLIST} from './lib/mylist';import {Found,pick} from './lib/match';import {youtubeLink} from './lib/catalog';import {I,Cover,List,Row,Shelf,Sheet,Ask,Confirm,fmt,useFav} from './ui';import Admin from './Admin';
 
 const go=(h:string)=>{location.hash=h};
 const useOnline=()=>{const [o,s]=useState(navigator.onLine);useEffect(()=>{const f=()=>s(navigator.onLine);addEventListener('online',f);addEventListener('offline',f);
@@ -54,7 +54,7 @@ function Library(){const [tab,setTab]=useStored<string>('libtab','pls'),[pls,set
  return <><header className="top"><h1>Biblioteca</h1><button className="ic" aria-label="Nueva playlist" onClick={()=>setAsk(true)}><I n="plus"/></button></header>
   <div className="chips">{T.map(([k,n])=><button key={k} className={tab===k?'on':''} onClick={()=>setTab(()=>k)}>{n}</button>)}</div>
   {tab!=='pls'&&<label className="field"><I n="search" s={18}/><input placeholder="Filtrar" value={fq} onChange={e=>setFq(e.target.value)}/></label>}
-  {tab==='pls'&&<div><button className="lrow" onClick={()=>go('#/pl/favs')}><span className="qfav big"><I n="heart" fill/></span><span className="meta"><b>Canciones favoritas</b><small>Playlist · {favs.length} canciones</small></span></button>
+  {tab==='pls'&&<div><button className="lrow" onClick={()=>go('#/mylist')}><span className="qfav big"><I n="search"/></span><span className="meta"><b>Mi lista de canciones</b><small>Buscar mis favoritas en SONORA</small></span></button><button className="lrow" onClick={()=>go('#/pl/favs')}><span className="qfav big"><I n="heart" fill/></span><span className="meta"><b>Canciones favoritas</b><small>Playlist · {favs.length} canciones</small></span></button>
    {pls.map(p=><button key={p.id} className="lrow" onClick={()=>go('#/pl/'+p.id)}><Cover src={p.tracks[0]?.cover} s={64} t={p.name}/><span className="meta"><b>{p.name}</b><small>Playlist · {p.tracks.length} canciones</small></span></button>)}
    {!pls.length&&<p className="note">Tocá + arriba para crear tu primera playlist.</p>}</div>}
   {tab==='dls'&&(dls.length?<List items={m(dls)}/>:<p className="note">Las canciones que descargues desde el menú ⋮ aparecen acá y se escuchan sin Internet.</p>)}
@@ -67,6 +67,21 @@ function Library(){const [tab,setTab]=useStored<string>('libtab','pls'),[pls,set
    {m(loc).map(t=><Row key={t.id} t={t} q={loc} extra={c=><button className="opt" onClick={async()=>{await delBlob(t.id);setLoc(l=>l.filter(x=>x.id!==t.id));c()}}><I n="trash"/>Eliminar del teléfono</button>}/>)}</>}
   {ask&&<Ask title="Nueva playlist" cta="Crear" close={()=>setAsk(false)} ok={n=>setPls(p=>[...p,{id:crypto.randomUUID(),name:n,tracks:[]}])}/>}</>}
 
+function MyList(){const [res,setRes]=useStored<Record<string,Found>>('mylist',{}),[,setPls]=useStored<PL[]>('playlists',[]),[run,setRun]=useState(0),on=useOnline(),[made,setMade]=useState(false);
+ const key=(w:{t:string;a:string})=>w.t+'|'+w.a;
+ async function search(retry:boolean){const todo=MYLIST.filter(w=>!res[key(w)]||(retry&&res[key(w)].st==='none'));let n=0;setRun(1);
+  for(const w of todo){const q=`${w.t} ${w.a}`.trim(),[a,j,m,sb]=await Promise.all([safe(audius(q)),safe(jamendo({search:w.t})),safe(mb(q)),safe(sbSearch(w.t,0))]);
+   const f=pick(w,[...sb,...a,...j,...m]);setRes(r=>({...r,[key(w)]:f}));setRun(Math.round(++n/todo.length*100)||1);await new Promise(r=>setTimeout(r,250))}setRun(0)}
+ const all=MYLIST.map(w=>({w,f:res[key(w)]})),pl=all.filter(x=>x.f?.st==='play').map(x=>x.f!.track!),info=all.filter(x=>x.f?.st==='info').length,none=all.filter(x=>x.f?.st==='none').length,pend=all.filter(x=>!x.f).length;
+ return <><header className="top"><button className="ic" aria-label="Volver" onClick={()=>history.back()}><I n="back"/></button><h1>Mi lista</h1></header>
+  <div className="card"><p>{MYLIST.length} canciones. <b>{pl.length}</b> se pueden escuchar completas · <b>{info}</b> solo información · <b>{none}</b> no encontradas{pend>0&&<> · {pend} sin buscar</>}</p>
+   {!on&&<p className="muted">Necesitás conexión para buscar.</p>}
+   <button className="btn" disabled={!on||run>0} onClick={()=>search(false)}>{run>0?`Buscando… ${run}%`:pend===MYLIST.length?'Buscar mis canciones':'Buscar las que faltan'}</button>
+   {none>0&&<button className="btn ghost" disabled={!on||run>0} onClick={()=>search(true)}>Reintentar las no encontradas</button>}
+   {pl.length>0&&<button className="btn ghost" disabled={made} onClick={()=>{setPls(p=>[...p,{id:crypto.randomUUID(),name:'Mi lista',tracks:pl}]);setMade(true)}}>{made?'Playlist creada en Biblioteca':'Crear playlist con las que suenan'}</button>}
+   <small className="muted">Solo cuenta como "completa" lo que Audius, Jamendo o SONORA pueden reproducir. No se mezclan versiones (original, slowed, remaster, remix).</small></div>
+  {all.map(({w,f})=>f?.track?<Row key={key(w)} t={f.track} q={pl}/>:<div key={key(w)} className="row off"><span className="hit"><Cover s={52} t={w.t}/><span className="meta"><b>{w.t}</b><small>{w.a||'Artista por confirmar'} · {f?'No encontrada':'Sin buscar'}{w.note?' · '+w.note:''}</small></span></span>
+   <a className="ext" href={youtubeLink({id:'',title:w.t,artist:w.a,src:'meta'})} target="_blank" rel="noreferrer">YouTube</a></div>)}</>}
 function Playlist({id}:{id:string}){const P=usePlayer(),[pls,setPls]=useStored<PL[]>('playlists',[]),[favs]=useStored<Track[]>('favs',[]),[dlg,setDlg]=useState('');
  const pl=id==='favs'?{id,name:'Canciones favoritas',tracks:favs}:pls.find(p=>p.id===id);
  if(!pl)return <p className="note">Esta playlist ya no existe.</p>;
@@ -126,8 +141,8 @@ export default function App(){const [r,setR]=useState(location.hash||'#/'),[full
   addEventListener('hashchange',h);addEventListener('popstate',p);return()=>{removeEventListener('hashchange',h);removeEventListener('popstate',p)}},[]);
  const open=()=>{history.pushState({full:1},'');setFull(true)};
  const N:[string,string,string][]=[['#/','Inicio','home'],['#/explore','Explorar','explore'],['#/search','Buscar','search'],['#/library','Biblioteca','library']];
- const page=r.startsWith('#/pl/')?<Playlist id={r.slice(5)}/>:r==='#/explore'?<Explore/>:r==='#/search'?<Search/>:r==='#/library'?<Library/>:r==='#/settings'?<Settings/>:r==='#/admin'?<Admin/>:<Home/>;
- const tab=r.startsWith('#/pl/')?'#/library':r==='#/settings'||r==='#/admin'?'#/':r;
+ const page=r.startsWith('#/pl/')?<Playlist id={r.slice(5)}/>:r==='#/explore'?<Explore/>:r==='#/search'?<Search/>:r==='#/library'?<Library/>:r==='#/mylist'?<MyList/>:r==='#/settings'?<Settings/>:r==='#/admin'?<Admin/>:<Home/>;
+ const tab=r.startsWith('#/pl/')||r==='#/mylist'?'#/library':r==='#/settings'||r==='#/admin'?'#/':r;
  return <PlayerProvider><div className="app">{!on&&<div className="offline">Sin conexión</div>}<main key={r}>{page}</main>
   <div className="dock"><Mini open={open}/><nav>{N.map(([h,n,i])=><a key={h} href={h} className={tab===h?'on':''}><I n={i} fill={tab===h&&i!=='search'&&i!=='explore'}/>{n}</a>)}</nav></div>
   {full&&<Full close={()=>history.back()}/>}</div></PlayerProvider>}
