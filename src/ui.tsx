@@ -7,7 +7,7 @@ const P:Record<string,string>={home:'M3 10.5 12 3l9 7.5V21h-6v-6H9v6H3z',explore
  repeat:'M4 11V9a3 3 0 0 1 3-3h13M17 3l3 3-3 3M20 13v2a3 3 0 0 1-3 3H4M7 21l-3-3 3-3',heart:'M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z',
  more:'M12 5h.01M12 12h.01M12 19h.01',down:'m6 9 6 6 6-6',up:'m6 15 6-6 6 6',plus:'M12 5v14M5 12h14',download:'M12 4v11m-5-5 5 5 5-5M5 20h14',check:'m5 12 5 5 9-10',
  back:'m15 5-7 7 7 7',gear:'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM12 2v3m0 14v3M2 12h3m14 0h3M4.9 4.9 7 7m10 10 2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1',
- queue:'M4 6h16M4 12h10M4 18h10M18 14v6l4-3z',trash:'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13',close:'M6 6l12 12M18 6 6 18'};
+ lyrics:'M4 5h16v11H9l-5 4zM8 9h8M8 12h5',queue:'M4 6h16M4 12h10M4 18h10M18 14v6l4-3z',trash:'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13',close:'M6 6l12 12M18 6 6 18'};
 const SOLID=['play','pause','next','prev'];
 export const I=({n,s=24,fill}:{n:string;s?:number;fill?:boolean})=><svg width={s} height={s} viewBox="0 0 24 24" aria-hidden
  fill={fill||SOLID.includes(n)?'currentColor':'none'} stroke="currentColor" strokeWidth={n==='more'?3:1.8} strokeLinecap="round" strokeLinejoin="round"><path d={P[n]}/></svg>;

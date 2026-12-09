@@ -2,7 +2,7 @@ import {useEffect,useRef,useState} from 'react';
 import {Track,PL} from './lib/types';import {PlayerProvider,usePlayer,playable} from './player';
 import {useStored,putBlob,delBlob,usage} from './lib/store';import {latest,sbSearch} from './lib/supabase';
 import {jamendo,mb,dedupe,audius,audiusTrending} from './lib/catalog';
-import {I,Cover,List,Row,Shelf,Sheet,Ask,Confirm,fmt,useFav} from './ui';import Admin from './Admin';
+import {useLyrics} from './lib/lyrics';import {I,Cover,List,Row,Shelf,Sheet,Ask,Confirm,fmt,useFav} from './ui';import Admin from './Admin';
 
 const go=(h:string)=>{location.hash=h};
 const useOnline=()=>{const [o,s]=useState(navigator.onLine);useEffect(()=>{const f=()=>s(navigator.onLine);addEventListener('online',f);addEventListener('offline',f);
@@ -98,11 +98,19 @@ function Mini({open}:{open:()=>void}){const P=usePlayer(),[fav,tf]=useFav(P.cur)
   <button className="ic" aria-label={P.playing?'Pausar':'Reproducir'} onClick={P.toggle}><I n={P.playing?'pause':'play'}/></button>
   <i className="bar" style={{width:(P.dur?P.t/P.dur*100:0)+'%'}}/></div>}
 
-function Full({close}:{close:()=>void}){const P=usePlayer(),[fav,tf]=useFav(P.cur),[q,setQ]=useState(false),c=P.cur;if(!c)return null;
+function Lyrics(){const P=usePlayer(),{r,st}=useLyrics(P.cur,P.dur,true),box=useRef<HTMLDivElement>(null);
+ const i=r?.synced?r.synced.reduce((a,l,k)=>l.t<=P.t+.25?k:a,-1):-1;
+ useEffect(()=>{if(i>=0)(box.current?.children[i] as HTMLElement|undefined)?.scrollIntoView({block:'center',behavior:'smooth'})},[i]);
+ if(st==='load'||st==='idle')return <div className="lyr"><p className="note">Buscando letra…</p></div>;
+ if(st==='err')return <div className="lyr"><p className="note">No se pudo buscar la letra. Revisá tu conexión.</p></div>;
+ if(!r)return <div className="lyr"><p className="note">No hay letra de esta canción en LRCLIB.</p></div>;
+ return <div className="lyr" ref={box}>{r.synced?r.synced.map((l,k)=><p key={k} className={k===i?'on':''} onClick={()=>P.seek(l.t)}>{l.s||'♪'}</p>):<p className="plain">{r.plain}</p>}</div>}
+function Full({close}:{close:()=>void}){const P=usePlayer(),[fav,tf]=useFav(P.cur),[q,setQ]=useState(false),[ly,setLy]=useState(false),c=P.cur;if(!c)return null;
  return <div className="full" style={{'--img':c.cover?`url("${c.cover}")`:'none'} as any}>
   <header className="top"><button className="ic" aria-label="Cerrar" onClick={close}><I n="down"/></button><small>{c.album||({sonora:'SONORA',audius:'Audius',jamendo:'Jamendo',local:'En este teléfono',meta:''}[c.src])}</small>
+   <button className={'ic'+(ly?' lit':'')} aria-label="Letra" onClick={()=>setLy(!ly)}><I n="lyrics"/></button>
    <button className="ic" aria-label="Cola" onClick={()=>setQ(true)}><I n="queue"/></button></header>
-  <Cover src={c.cover} s="min(84vw,46vh)" t={c.title} r={8}/>
+  {ly?<Lyrics/>:<Cover src={c.cover} s="min(84vw,46vh)" t={c.title} r={8}/>}
   <div className="np"><span className="meta"><b>{c.title}</b><small>{c.artist}</small></span><button className={'ic'+(fav?' lit':'')} aria-label="Favorito" onClick={tf}><I n="heart" fill={fav} s={28}/></button></div>
   <input type="range" className="seek" min={0} max={P.dur||0} step={1} value={P.t} onChange={e=>P.seek(+e.target.value)} style={{'--p':(P.dur?P.t/P.dur*100:0)+'%'} as any}/>
   <div className="times"><small>{fmt(P.t)}</small><small>{fmt(P.dur)}</small></div>{P.err&&<p className="note">{P.err}</p>}
