@@ -3,17 +3,75 @@ export interface CatalogItem {
   title: string;
   artist: string;
   coverUrl: string;
-  /** Duración en segundos */
   duration: number;
   isPrimary: boolean;
 }
 
-/** Plantilla: devuelve los resultados del proveedor para una búsqueda. */
-export async function fetchItems(_query: string): Promise<CatalogItem[]> {
-  return [];
+const API_INSTANCES = [
+  'https://kavin.rocks',
+  'https://tokhmi.xyz',
+  'https://moomoo.me',
+  'https://piped.yt'
+];
+
+async function fetchWithFallback(path: string): Promise<any> {
+  for (const base of API_INSTANCES) {
+    try {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 5000);
+      const res = await fetch(`${base}${path}`, { signal: controller.signal });
+      clearTimeout(timeout);
+      if (res.ok) return await res.json();
+    } catch {
+      continue;
+    }
+  }
+  return null;
 }
 
-/** Plantilla: devuelve la URL de audio de un elemento, o null si no hay. */
-export async function resolveMedia(_id: string): Promise<string | null> {
-  return null;
+export async function fetchItems(query: string): Promise<CatalogItem[]> {
+  if (!query.trim()) return [];
+  const encoded = encodeURIComponent(query);
+
+  const [songsData, videosData] = await Promise.all([
+    fetchWithFallback(`/search?q=${encoded}&filter=music_songs`),
+    fetchWithFallback(`/search?q=${encoded}&filter=videos`)
+  ]);
+
+  const results: CatalogItem[] = [];
+  const seenIds = new Set<string>();
+
+  const parseItem = (item: any, isPrimary: boolean) => {
+    const id = item.url?.split('v=')[1] || item.url?.replace('/watch?v=', '');
+    if (!id || seenIds.has(id)) return;
+    seenIds.add(id);
+
+    results.push({
+      id,
+      title: item.title || 'Sin título',
+      artist: item.uploaderName?.replace(' - Topic', '') || 'Artista desconocido',
+      coverUrl: item.thumbnail || '',
+      duration: item.duration || 0,
+      isPrimary
+    });
+  };
+
+  if (songsData?.items) {
+    songsData.items.forEach((item: any) => parseItem(item, true));
+  }
+  if (videosData?.items) {
+    videosData.items.forEach((item: any) => parseItem(item, false));
+  }
+
+  return results;
+}
+
+export async function resolveMedia(id: string): Promise<string | null> {
+  const data = await fetchWithFallback(`/streams/${id}`);
+  if (!data?.audioStreams?.length) return null;
+
+  const sorted = [...data.audioStreams].sort(
+    (a: any, b: any) => (b.bitrate || 0) - (a.bitrate || 0)
+  );
+  return sorted[0]?.url || null;
 }
