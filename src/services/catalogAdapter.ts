@@ -26,7 +26,7 @@ const INVIDIOUS_SERVERS = [
 async function fetchJson(url: string): Promise<any> {
   try {
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 6000);
+    const timeout = setTimeout(() => controller.abort(), 7000);
     const res = await fetch(url, {
       signal: controller.signal,
       headers: { Accept: 'application/json' }
@@ -43,10 +43,10 @@ export async function fetchItems(query: string): Promise<CatalogItem[]> {
   if (!query.trim()) return [];
   const encoded = encodeURIComponent(query.trim());
 
-  const pipedPromises = PIPED_SERVERS.map(async (base) => {
+  for (const base of PIPED_SERVERS) {
     const data = await fetchJson(`${base}/search?q=${encoded}&filter=all`);
     if (data?.items?.length) {
-      return data.items
+      const list = data.items
         .filter((item: any) => item.type === 'stream' || item.url?.includes('watch?v='))
         .map((item: any, index: number) => {
           const id = item.url?.split('v=')[1]?.split('&')[0] || '';
@@ -61,16 +61,11 @@ export async function fetchItems(query: string): Promise<CatalogItem[]> {
           };
         })
         .filter(Boolean);
+      if (list.length) return list;
     }
-    throw new Error('empty');
-  });
+  }
 
-  try {
-    const fastestPiped = await Promise.any(pipedPromises);
-    if (fastestPiped?.length) return fastestPiped;
-  } catch {}
-
-  const invPromises = INVIDIOUS_SERVERS.map(async (base) => {
+  for (const base of INVIDIOUS_SERVERS) {
     const data = await fetchJson(`${base}/api/v1/search?q=${encoded}&type=video`);
     if (Array.isArray(data) && data.length) {
       return data.map((item: any, index: number) => ({
@@ -82,49 +77,36 @@ export async function fetchItems(query: string): Promise<CatalogItem[]> {
         isPrimary: index < 5
       }));
     }
-    throw new Error('empty');
-  });
-
-  try {
-    const fastestInv = await Promise.any(invPromises);
-    if (fastestInv?.length) return fastestInv;
-  } catch {}
+  }
 
   return [];
 }
 
 export async function resolveMedia(id: string): Promise<string | null> {
-  const pipedAudio = PIPED_SERVERS.map(async (base) => {
+  // 1. Probar Invidious primero con proxy local (evita bloqueo de IP en Android)
+  for (const base of INVIDIOUS_SERVERS) {
+    const data = await fetchJson(`${base}/api/v1/videos/${id}?local=true`);
+    if (data?.adaptiveFormats?.length) {
+      const m4a = data.adaptiveFormats.find((f: any) => f.type?.includes('audio/mp4'));
+      if (m4a?.url) {
+        return m4a.url.startsWith('/') ? `${base}${m4a.url}` : m4a.url;
+      }
+      const anyAudio = data.adaptiveFormats.find((f: any) => f.type?.startsWith('audio/'));
+      if (anyAudio?.url) {
+        return anyAudio.url.startsWith('/') ? `${base}${anyAudio.url}` : anyAudio.url;
+      }
+    }
+  }
+
+  // 2. Respaldo con Piped (priorizando audio/mp4 compatible con Android)
+  for (const base of PIPED_SERVERS) {
     const data = await fetchJson(`${base}/streams/${id}`);
     if (data?.audioStreams?.length) {
-      const sorted = [...data.audioStreams].sort(
-        (a: any, b: any) => (b.bitrate || 0) - (a.bitrate || 0)
-      );
-      if (sorted[0]?.url) return sorted[0].url;
+      const m4a = data.audioStreams.find((s: any) => s.mimeType?.includes('mp4'));
+      if (m4a?.url) return m4a.url;
+      if (data.audioStreams[0]?.url) return data.audioStreams[0].url;
     }
-    throw new Error('no-stream');
-  });
-
-  try {
-    const url = await Promise.any(pipedAudio);
-    if (url) return url;
-  } catch {}
-
-  const invAudio = INVIDIOUS_SERVERS.map(async (base) => {
-    const data = await fetchJson(`${base}/api/v1/videos/${id}`);
-    if (data?.adaptiveFormats?.length) {
-      const audios = data.adaptiveFormats
-        .filter((f: any) => f.type?.startsWith('audio/'))
-        .sort((a: any, b: any) => (b.bitrate || 0) - (a.bitrate || 0));
-      if (audios[0]?.url) return audios[0].url;
-    }
-    throw new Error('no-stream');
-  });
-
-  try {
-    const url = await Promise.any(invAudio);
-    if (url) return url;
-  } catch {}
+  }
 
   return null;
 }
