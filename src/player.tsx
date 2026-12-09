@@ -1,6 +1,6 @@
 import {createContext,useContext,useEffect,useRef,useState,ReactNode} from 'react';
 import {Track} from './lib/types';import {getBlob,useStored} from './lib/store';import {resolveMedia} from './services/catalogAdapter';
-export const playable=(t:Track)=>!!(t.audio||t.local||t.resolve);
+export const playable=(t:Track)=>!!(t.audio||t.local||t.resolve||t.src==='adapter');
 type Rep='off'|'one'|'all';
 type P={cur?:Track;playing:boolean;t:number;dur:number;queue:Track[];shuffle:boolean;repeat:Rep;err:string;
  play:(t:Track,q?:Track[])=>void;toggle:()=>void;next:()=>void;prev:()=>void;seek:(s:number)=>void;vol:(v:number)=>void;
@@ -13,7 +13,7 @@ export function PlayerProvider({children}:{children:ReactNode}){
  const s=useRef({queue,cur,shuffle,repeat});s.current={queue,cur,shuffle,repeat};
  async function load(x:Track){
   const n=++seq.current;setErr('');const b=await getBlob(x.id);
-  const src=b?undefined:x.resolve?await resolveMedia(x.id).catch(()=>null):x.audio;
+  const src=b?undefined:(x.resolve||x.src==='adapter')?await resolveMedia(x.id).catch(()=>null):x.audio;
   if(n!==seq.current)return; // el usuario ya eligió otra canción
   const url=b?URL.createObjectURL(b):src;
   if(!url){setErr('Audio no disponible para esta canción');return}
@@ -27,7 +27,7 @@ export function PlayerProvider({children}:{children:ReactNode}){
   let j=sh&&dir===1?Math.floor(Math.random()*q.length):q.findIndex(x=>x.id===c?.id)+dir;
   if(j>=q.length){if(rp==='all')j=0;else{setPlaying(false);return}}if(j<0)j=q.length-1;load(q[j])}
  useEffect(()=>{
-  const e:[string,()=>void][]=[['ended',()=>step(1,true)],['timeupdate',()=>setT(a.currentTime)],['loadedmetadata',()=>setDur(a.duration||0)],['play',()=>setPlaying(true)],['pause',()=>setPlaying(false)],['error',()=>setErr('Audio no disponible o sin conexión')]];
+  const e:[string,()=>void][]=[['ended',()=>step(1,true)],['timeupdate',()=>setT(a.currentTime)],['loadedmetadata',()=>setDur(a.duration||0)],['play',()=>setPlaying(true)],['pause',()=>setPlaying(false)]];
   e.forEach(([n,f])=>a.addEventListener(n,f));return()=>e.forEach(([n,f])=>a.removeEventListener(n,f))},[]);
  useEffect(()=>{if(!cur||!('mediaSession' in navigator))return;
   navigator.mediaSession.metadata=new MediaMetadata({title:cur.title,artist:cur.artist,album:cur.album||'',artwork:cur.cover?[{src:cur.cover}]:[]});
