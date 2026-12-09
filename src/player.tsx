@@ -1,18 +1,21 @@
 import {createContext,useContext,useEffect,useRef,useState,ReactNode} from 'react';
-import {Track} from './lib/types';import {getBlob,useStored} from './lib/store';
-export const playable=(t:Track)=>!!(t.audio||t.local);
+import {Track} from './lib/types';import {getBlob,useStored} from './lib/store';import {resolveMedia} from './services/catalogAdapter';
+export const playable=(t:Track)=>!!(t.audio||t.local||t.resolve);
 type Rep='off'|'one'|'all';
 type P={cur?:Track;playing:boolean;t:number;dur:number;queue:Track[];shuffle:boolean;repeat:Rep;err:string;
  play:(t:Track,q?:Track[])=>void;toggle:()=>void;next:()=>void;prev:()=>void;seek:(s:number)=>void;vol:(v:number)=>void;
  setShuffle:(b:boolean)=>void;cycle:()=>void;enqueue:(t:Track)=>void};
 const Ctx=createContext<P>(null!);export const usePlayer=()=>useContext(Ctx);
 export function PlayerProvider({children}:{children:ReactNode}){
- const a=useRef(new Audio()).current,obj=useRef(''),[cur,setCur]=useState<Track>(),[playing,setPlaying]=useState(false),
+ const a=useRef(new Audio()).current,seq=useRef(0),obj=useRef(''),[cur,setCur]=useState<Track>(),[playing,setPlaying]=useState(false),
  [t,setT]=useState(0),[dur,setDur]=useState(0),[queue,setQueue]=useState<Track[]>([]),[shuffle,setShuffle]=useState(false),
  [repeat,setRepeat]=useState<Rep>('off'),[err,setErr]=useState(''),[,setHist]=useStored<Track[]>('history',[]);
  const s=useRef({queue,cur,shuffle,repeat});s.current={queue,cur,shuffle,repeat};
  async function load(x:Track){
-  setErr('');const b=await getBlob(x.id),url=b?URL.createObjectURL(b):x.audio;
+  const n=++seq.current;setErr('');const b=await getBlob(x.id);
+  const src=b?undefined:x.resolve?await resolveMedia(x.id).catch(()=>null):x.audio;
+  if(n!==seq.current)return; // el usuario ya eligió otra canción
+  const url=b?URL.createObjectURL(b):src;
   if(!url){setErr('Audio no disponible para esta canción');return}
   if(obj.current)URL.revokeObjectURL(obj.current);obj.current=b?url:'';
   a.src=url;setCur(x);setHist(h=>[x,...h.filter(y=>y.id!==x.id)].slice(0,50));

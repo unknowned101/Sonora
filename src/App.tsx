@@ -2,6 +2,7 @@ import {useEffect,useRef,useState} from 'react';
 import {Track,PL} from './lib/types';import {PlayerProvider,usePlayer,playable} from './player';
 import {useStored,putBlob,delBlob,usage} from './lib/store';import {latest,sbSearch} from './lib/supabase';
 import {jamendo,mb,dedupe,audius,audiusTrending} from './lib/catalog';
+import {fetchItems,CatalogItem} from './services/catalogAdapter';import {mergeResults} from './lib/merge';
 import {useLyrics} from './lib/lyrics';import {MYLIST} from './lib/mylist';import {Found,pick} from './lib/match';import {youtubeLink} from './lib/catalog';import {I,Cover,List,Row,Shelf,Sheet,Ask,Confirm,fmt,useFav} from './ui';import Admin from './Admin';
 
 const go=(h:string)=>{location.hash=h};
@@ -33,15 +34,18 @@ function Explore(){const [g,setG]=useState<typeof GENRES[0]>(),[r,setR]=useState
 
 function Search(){const [q,setQ]=useState(''),[r,setR]=useState<Track[]>([]),[pg,setPg]=useState(0),[busy,setBusy]=useState(false),[f,setF]=useState('all'),on=useOnline();
  useEffect(()=>{setPg(0)},[q]);
+ const [ad,setAd]=useState<CatalogItem[]>([]);
+ useEffect(()=>{setAd([]);if(q.trim().length<2||!on)return;let live=true;
+  const h=setTimeout(()=>{fetchItems(q).then(x=>{if(live)setAd(x)}).catch(()=>{})},450);return()=>{live=false;clearTimeout(h)}},[q,on]);
  useEffect(()=>{if(q.trim().length<2){setR([]);return}if(!on)return;
   const h=setTimeout(async()=>{setBusy(true);const x=await Promise.all([safe(sbSearch(q,pg)),safe(audius(q,pg)),safe(jamendo({search:q,offset:pg*30})),safe(mb(q,pg))]);
    setR(p=>dedupe([...(pg?p:[]),...x.flat()]));setBusy(false)},450);return()=>clearTimeout(h)},[q,pg,on]);
- const shown=r.filter(t=>f==='all'||(f==='play'?playable(t):!playable(t)));
+ const all=mergeResults(ad,r),shown=all.filter(t=>f==='all'||(f==='play'?playable(t):!playable(t)));
  return <><header className="top"><h1>Buscar</h1></header>
   <label className="field"><I n="search" s={20}/><input placeholder="Canciones o artistas" value={q} onChange={e=>setQ(e.target.value)}/>{q&&<button className="ic" aria-label="Borrar" onClick={()=>setQ('')}><I n="close" s={18}/></button>}</label>
-  {r.length>0&&<div className="chips">{[['all','Todo'],['play','Se pueden escuchar'],['info','Solo información']].map(([k,n])=><button key={k} className={f===k?'on':''} onClick={()=>setF(k)}>{n}</button>)}</div>}
+  {all.length>0&&<div className="chips">{[['all','Todo'],['play','Se pueden escuchar'],['info','Solo información']].map(([k,n])=><button key={k} className={f===k?'on':''} onClick={()=>setF(k)}>{n}</button>)}</div>}
   {!on&&<p className="note">La búsqueda necesita conexión a Internet.</p>}{busy&&<p className="note">Buscando en SONORA, Audius, Jamendo y MusicBrainz…</p>}
-  {!busy&&q.length>1&&!r.length&&on&&<p className="note">Sin resultados para “{q}”. Probá con el nombre del artista.</p>}
+  {!busy&&q.length>1&&!all.length&&on&&<p className="note">Sin resultados para “{q}”. Probá con el nombre del artista.</p>}
   <List items={shown}/>{r.length>0&&<button className="btn ghost" onClick={()=>setPg(pg+1)}>Cargar más</button>}</>}
 
 function Library(){const [tab,setTab]=useStored<string>('libtab','pls'),[pls,setPls]=useStored<PL[]>('playlists',[]),[favs]=useStored<Track[]>('favs',[]),
@@ -122,7 +126,7 @@ function Lyrics(){const P=usePlayer(),{r,st}=useLyrics(P.cur,P.dur,true),box=use
  return <div className="lyr" ref={box}>{r.synced?r.synced.map((l,k)=><p key={k} className={k===i?'on':''} onClick={()=>P.seek(l.t)}>{l.s||'♪'}</p>):<p className="plain">{r.plain}</p>}</div>}
 function Full({close}:{close:()=>void}){const P=usePlayer(),[fav,tf]=useFav(P.cur),[q,setQ]=useState(false),[ly,setLy]=useState(false),c=P.cur;if(!c)return null;
  return <div className="full" style={{'--img':c.cover?`url("${c.cover}")`:'none'} as any}>
-  <header className="top"><button className="ic" aria-label="Cerrar" onClick={close}><I n="down"/></button><small>{c.album||({sonora:'SONORA',audius:'Audius',jamendo:'Jamendo',local:'En este teléfono',meta:''}[c.src])}</small>
+  <header className="top"><button className="ic" aria-label="Cerrar" onClick={close}><I n="down"/></button><small>{c.album||({sonora:'SONORA',audius:'Audius',jamendo:'Jamendo',adapter:'Catálogo',local:'En este teléfono',meta:''}[c.src])}</small>
    <button className={'ic'+(ly?' lit':'')} aria-label="Letra" onClick={()=>setLy(!ly)}><I n="lyrics"/></button>
    <button className="ic" aria-label="Cola" onClick={()=>setQ(true)}><I n="queue"/></button></header>
   {ly?<Lyrics/>:<Cover src={c.cover} s="min(84vw,46vh)" t={c.title} r={8}/>}
