@@ -1,4 +1,5 @@
-import {useState,ReactNode} from 'react';
+import {useEffect,useState,ReactNode} from 'react';
+import {pushBack} from './lib/back';
 import {Track,PL} from './lib/types';import {useStored,putBlob,delBlob} from './lib/store';import {usePlayer,playable} from './player';import {youtubeLink} from './lib/catalog';
 
 const P:Record<string,string>={home:'M3 10.5 12 3l9 7.5V21h-6v-6H9v6H3z',explore:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zm3.5 5.5-2 5-5 2 2-5z',
@@ -19,7 +20,7 @@ export function PlaylistCover({list,s=52,r=6}:{list:PL;s?:number|string;r?:numbe
  if(covers.length===1)return <Cover src={covers[0]} s={s} t={list.name} r={r}/>;
  return <div className="cv mosaic" style={{width:s,height:s,borderRadius:r}}>{Array.from({length:4}).map((_,i)=><i key={i} style={covers[i]?{backgroundImage:`url("${covers[i]}")`}:undefined}/>)}</div>;
 }
-export function Sheet({title,close,children}:{title?:string;close:()=>void;children:ReactNode}){return <div className="scrim" onClick={close}><div className="sheet" onClick={e=>e.stopPropagation()}><i className="grab"/>{title&&<h3>{title}</h3>}{children}</div></div>}
+export function Sheet({title,close,children}:{title?:string;close:()=>void;children:ReactNode}){useEffect(()=>pushBack(close),[close]);return <div className="scrim" onClick={close}><div className="sheet" onClick={e=>e.stopPropagation()}><i className="grab"/>{title&&<h3>{title}</h3>}{children}</div></div>}
 export function Ask({title,init='',ok,close,cta='Guardar'}:{title:string;init?:string;ok:(v:string)=>void;close:()=>void;cta?:string}){const [v,setV]=useState(init);return <Sheet title={title} close={close}><input autoFocus value={v} onChange={e=>setV(e.target.value)}/><button className="btn" disabled={!v.trim()} onClick={()=>{ok(v.trim());close()}}>{cta}</button></Sheet>}
 export function Confirm({title,ok,close,cta}:{title:string;ok:()=>void;close:()=>void;cta:string}){return <Sheet title={title} close={close}><button className="btn danger" onClick={()=>{ok();close()}}>{cta}</button><button className="opt" onClick={close}>Cancelar</button></Sheet>}
 export async function download(t:Track,prog:(n:number)=>void){const r=await fetch(t.dl||t.audio!);if(!r.ok||!r.body)throw new Error('Descarga no permitida');const tot=+(r.headers.get('content-length')||0),rd=r.body.getReader(),ch:Uint8Array[]=[];let n=0;for(;;){const {done,value}=await rd.read();if(done)break;ch.push(value);n+=value.length;prog(tot?n/tot:.5)}await putBlob(t.id,new Blob(ch as BlobPart[],{type:r.headers.get('content-type')||'audio/mpeg'}))}

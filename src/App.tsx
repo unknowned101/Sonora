@@ -6,6 +6,8 @@ import {fetchItems} from './services/catalogAdapter';
 import type {CatalogItem} from './services/catalogAdapter';
 import {useLyrics} from './lib/lyrics';
 import {LocalNotifications} from '@capacitor/local-notifications';
+import {App as NativeApp} from '@capacitor/app';
+import {pushBack,runBack} from './lib/back';
 import {I,Cover,List,Shelf,Sheet,fmt,useFav,PlaylistCover} from './ui';
 
 const go=(hash:string)=>{location.hash=hash};
@@ -117,6 +119,7 @@ function Lyrics(){const player=usePlayer(),{r,st}=useLyrics(player.cur,player.du
 }
 
 function FullPlayer({close}:{close:()=>void}){const p=usePlayer(),[showLyrics,setShowLyrics]=useState(false),[fav,toggleFav]=useFav(p.cur);
+ useEffect(()=>pushBack(close),[close]);
  if(!p.cur)return null;
  const pct=p.dur?Math.min(100,p.t/p.dur*100):0;
  return <>
@@ -178,5 +181,17 @@ export default function App(){
  // Android 13+ needs the POST_NOTIFICATIONS runtime permission before the
  // foreground-service media notification can appear in the shade.
  useEffect(()=>{LocalNotifications.checkPermissions().then(p=>p.display==='granted'?null:LocalNotifications.requestPermissions()).catch(()=>{});},[]);
+ // Android hardware back: close the top overlay, otherwise return to Home,
+ // and only minimize the app when already at Home (never exit abruptly).
+ useEffect(()=>{
+  let listener:{remove:()=>void}|undefined;
+  NativeApp.addListener('backButton',()=>{
+   if(runBack())return;
+   const hash=location.hash;
+   if(hash&&hash!=='#/'&&hash!=='#'){location.hash='#/';return}
+   NativeApp.minimizeApp().catch(()=>{});
+  }).then(l=>{listener=l}).catch(()=>{});
+  return ()=>{listener?.remove()};
+ },[]);
  return <PlayerProvider><AppShell/></PlayerProvider>
 }
