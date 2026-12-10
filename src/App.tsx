@@ -1,11 +1,12 @@
-import {useEffect,useState} from 'react';
+import {useEffect,useState,type CSSProperties} from 'react';
 import {Track,PL} from './lib/types';
 import {PlayerProvider,usePlayer} from './player';
 import {useStored} from './lib/store';
 import {fetchItems} from './services/catalogAdapter';
 import type {CatalogItem} from './services/catalogAdapter';
 import {useLyrics} from './lib/lyrics';
-import {I,Cover,List,Shelf,Ask,Sheet} from './ui';
+import {LocalNotifications} from '@capacitor/local-notifications';
+import {I,Cover,List,Shelf,Ask,Sheet,fmt,useFav} from './ui';
 
 const go=(hash:string)=>{location.hash=hash};
 const toTrack=(item:CatalogItem):Track=>({
@@ -95,14 +96,43 @@ function Lyrics(){const player=usePlayer(),{r,st}=useLyrics(player.cur,player.du
  return <div className="lyr">{r.synced?r.synced.map((line,index)=><p key={index} className={Math.abs(line.t-player.t)<1?'on':''} onClick={()=>player.seek(line.t)}>{line.s||'♪'}</p>):<p className="plain">{r.plain}</p>}</div>;
 }
 
-function PlayerDock(){const player=usePlayer(),[showLyrics,setShowLyrics]=useState(false);
+function FullPlayer({close}:{close:()=>void}){const p=usePlayer(),[showLyrics,setShowLyrics]=useState(false),[fav,toggleFav]=useFav(p.cur);
+ if(!p.cur)return null;
+ const pct=p.dur?Math.min(100,p.t/p.dur*100):0;
+ return <>
+  <div className="full" style={{'--img':p.cur.cover?`url("${p.cur.cover}")`:undefined} as CSSProperties}>
+   <div className="top">
+    <button className="ic" aria-label="Cerrar reproductor" onClick={close}><I n="down"/></button>
+    <small>Reproduciendo</small>
+    <button className="ic" aria-label="Letras" onClick={()=>setShowLyrics(true)}><I n="lyrics"/></button>
+   </div>
+   <Cover src={p.cur.cover} s="min(78vw,340px)" t={p.cur.title} r={14}/>
+   <div className="np"><div><b>{p.cur.title}</b><small>{p.err||p.cur.artist}</small></div>
+    <button className="ic" aria-label={fav?'Quitar de favoritos':'Agregar a favoritos'} onClick={toggleFav}><span className={fav?'lit':''}><I n="heart" fill={fav}/></span></button>
+   </div>
+   <input className="seek" type="range" min={0} max={p.dur||0} step="0.1" value={Math.min(p.t,p.dur||p.t)} aria-label="Progreso de la canción" onChange={e=>p.seek(Number(e.target.value))} style={{'--p':pct+'%'} as CSSProperties}/>
+   <div className="times"><small>{fmt(p.t)}</small><small>{fmt(p.dur)}</small></div>
+   <div className="ctrl">
+    <button className="ic" aria-label="Repetir" onClick={p.cycle}><span className={p.repeat!=='off'?'lit':''}><I n="repeat"/></span></button>
+    <button className="ic" aria-label="Anterior" onClick={p.prev}><I n="prev" s={30}/></button>
+    <button className="play big" aria-label={p.playing?'Pausar':'Reproducir'} onClick={p.toggle} disabled={p.loading&&!p.playing}><I n={p.playing?'pause':'play'} s={34}/></button>
+    <button className="ic" aria-label="Siguiente" onClick={p.next}><I n="next" s={30}/></button>
+    <button className="ic" aria-label="Cola" onClick={()=>setShowLyrics(true)}><I n="queue"/></button>
+   </div>
+  </div>
+  {showLyrics&&<Sheet title={p.cur.title} close={()=>setShowLyrics(false)}><Lyrics/></Sheet>}
+ </>;
+}
+
+function PlayerDock(){const player=usePlayer(),[showLyrics,setShowLyrics]=useState(false),[full,setFull]=useState(false);
  if(!player.cur)return null;
  return <>
-  <div className="mini"><button className="hit" aria-label="Canción actual"><Cover src={player.cur.cover} s={44} t={player.cur.title} r={4}/><span className="meta"><b>{player.cur.title}</b><small>{player.err||player.cur.artist}</small></span></button>
+  <div className="mini"><button className="hit" aria-label="Abrir reproductor" onClick={()=>setFull(true)}><Cover src={player.cur.cover} s={44} t={player.cur.title} r={4}/><span className="meta"><b>{player.cur.title}</b><small>{player.err||player.cur.artist}</small></span></button>
    <button className="ic" aria-label="Letra" onClick={()=>setShowLyrics(true)}><I n="lyrics"/></button>
    <button className="ic" aria-label={player.playing?'Pausar':'Reproducir'} onClick={player.toggle}><I n={player.playing?'pause':'play'}/></button>
    <i className="bar" style={{width:(player.dur?player.t/player.dur*100:0)+'%'}}/>
   </div>
+  {full&&<FullPlayer close={()=>setFull(false)}/>}
   {showLyrics&&<Sheet title={player.cur.title} close={()=>setShowLyrics(false)}><Lyrics/></Sheet>}
  </>;
 }
@@ -124,4 +154,9 @@ function AppShell(){const [route,setRoute]=useState(location.hash||'#/'),online=
  </div>;
 }
 
-export default function App(){return <PlayerProvider><AppShell/></PlayerProvider>}
+export default function App(){
+ // Android 13+ needs the POST_NOTIFICATIONS runtime permission before the
+ // foreground-service media notification can appear in the shade.
+ useEffect(()=>{LocalNotifications.checkPermissions().then(p=>p.display==='granted'?null:LocalNotifications.requestPermissions()).catch(()=>{});},[]);
+ return <PlayerProvider><AppShell/></PlayerProvider>
+}

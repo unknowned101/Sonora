@@ -39,6 +39,12 @@ const TIMEOUT = 9000;
 const cache = new Map<string,{url:string;at:number}>();
 const CACHE_TTL = 5 * 60 * 1000;
 
+// Search results come from YouTube, but YouTube extraction is fragile on
+// mobile (public Piped/Invidious instances return 403). Remember the
+// title/artist for every YouTube result so resolveMedia() can match a direct
+// JioSaavn stream (stable CDN URL) before falling back to YouTube extraction.
+const ytMeta = new Map<string,{title:string;artist:string}>();
+
 const isNative = () => {
   try { return Capacitor.isNativePlatform(); } catch { return false; }
 };
@@ -195,6 +201,15 @@ async function searchJiosaavn(query: string): Promise<CatalogItem[]> {
   return [];
 }
 
+// Match a YouTube search result to a direct JioSaavn CDN stream. JioSaavn
+// links are static, CORS-enabled and Range-capable, so they play reliably in
+// Android WebView even when public YouTube extractors are rate limited.
+async function resolveJiosaavnMatch(query: string): Promise<string | null> {
+  const list = await searchJiosaavn(query);
+  const match = list.find(item => item.audioUrl);
+  return match?.audioUrl || null;
+}
+
 function youtubeId(url: unknown): string {
   const value = String(url || '');
   const match = value.match(/(?:v=|youtu\.be\/|\/shorts\/|\/embed\/)([A-Za-z0-9_-]{11})/);
@@ -210,10 +225,13 @@ async function searchPiped(query: string): Promise<CatalogItem[]> {
       .map((item: any, index: number) => {
         const id = youtubeId(item.url) || clean(item.url).split('v=')[1]?.split('&')[0] || '';
         if (!id) return null;
+        const title = clean(item.title) || 'Sin título';
+        const artist = clean(item.uploaderName).replace(/ - Topic$/i, '') || 'Artista';
+        ytMeta.set('yt:' + id, {title, artist});
         return {
           id: 'yt:' + id,
-          title: clean(item.title) || 'Sin título',
-          artist: clean(item.uploaderName).replace(/ - Topic$/i, '') || 'Artista',
+          title,
+          artist,
           coverUrl: secureUrl(item.thumbnail),
           duration: Number(item.duration) || 0,
           isPrimary: index < 5
@@ -230,14 +248,19 @@ async function searchPiped(query: string): Promise<CatalogItem[]> {
     const items = Array.isArray(data) ? data : [];
     const list = items
       .filter((item: any) => item.videoId)
-      .map((item: any, index: number) => ({
-        id: 'yt:' + item.videoId,
-        title: clean(item.title) || 'Sin título',
-        artist: clean(item.author).replace(/ - Topic$/i, '') || 'Artista',
-        coverUrl: secureUrl(item.videoThumbnails?.[0]?.url),
-        duration: Number(item.lengthSeconds) || 0,
-        isPrimary: index < 5
-      } as CatalogItem));
+      .map((item: any, index: number) => {
+        const title = clean(item.title) || 'Sin título';
+        const artist = clean(item.author).replace(/ - Topic$/i, '') || 'Artista';
+        ytMeta.set('yt:' + item.videoId, {title, artist});
+        return {
+          id: 'yt:' + item.videoId,
+          title,
+          artist,
+          coverUrl: secureUrl(item.videoThumbnails?.[0]?.url),
+          duration: Number(item.lengthSeconds) || 0,
+          isPrimary: index < 5
+        } as CatalogItem;
+      });
     if (!list.length) throw new Error('Invidious sin resultados');
     return list;
   }));
@@ -248,11 +271,10 @@ export async function fetchItems(query: string): Promise<CatalogItem[]> {
   if (!query.trim()) return [];
   const q = query.trim();
 
-  // 1) JioSaavn: direct CDN links, best option for Android playback.
-  const jiosaavn = await searchJiosaavn(q);
-  if (jiosaavn.length) return jiosaavn;
-
-  // 2) Piped / Invidious: search-only fallback; media is resolved on demand.
+  // The catalog is YouTube-only: Piped + Invidious index the full YouTube
+  // library, including Argentine and international artists that JioSaavn
+  // does not carry ("Super Quinteto", "Luck Ra", "Hola Perdida", etc.).
+  // Audio is still resolved on demand through resolveMedia().
   return searchPiped(q);
 }
 
@@ -325,7 +347,7 @@ async function resolveInvidious(id: string): Promise<string | null> {
   }));
 }
 
-async function resolveUncached(rawId: string): Promise<string | null> {
+async function resolveUncached(rawId: string, hint?: {title?: string;artist?: string}): Promise<string | null> {
   const id = decodeURIComponent(String(rawId || '').trim());
   if (!id) return null;
 
@@ -337,15 +359,23 @@ async function resolveUncached(rawId: string): Promise<string | null> {
   const ytId = fromUrl || (id.startsWith('yt:') ? id.slice(3) : id);
   if (!/^[A-Za-z0-9_-]{11}$/.test(ytId)) return null;
 
+  // Prefer a matched direct JioSaavn stream for reliability; fall back to
+  // extracting the actual YouTube audio when no match exists.
+  const meta = hint?.title ? {title: hint.title, artist: hint.artist || ''} : ytMeta.get(id);
+  if (meta?.title) {
+    const direct = await resolveJiosaavnMatch(`${meta.title} ${meta.artist}`.trim()).catch(() => null);
+    if (direct) return direct;
+  }
+
   return (await resolvePiped(ytId)) || (await resolveInvidious(ytId));
 }
 
-export async function resolveMedia(id: string): Promise<string | null> {
+export async function resolveMedia(id: string, hint?: {title?: string;artist?: string}): Promise<string | null> {
   const key = String(id || '');
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < CACHE_TTL) return hit.url;
 
-  const url = await resolveUncached(key);
+  const url = await resolveUncached(key, hint);
   if (url) cache.set(key, {url, at: Date.now()});
   return url;
 }

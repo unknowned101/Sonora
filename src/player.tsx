@@ -2,6 +2,7 @@ import {createContext,useContext,useEffect,useRef,useState,ReactNode} from 'reac
 import {Track} from './lib/types';
 import {getBlob,useStored} from './lib/store';
 import {resolveMedia} from './services/catalogAdapter';
+import {MediaSession} from '@jofr/capacitor-media-session';
 
 export const playable=(t:Track)=>!!(t.audio||t.local||t.resolve||t.src==='adapter');
 type Rep='off'|'one'|'all';
@@ -114,7 +115,7 @@ export function PlayerProvider({children}:{children:ReactNode}){
    }
    if(direct)return;
 
-   const src=(x.resolve===true||x.src==='adapter')?await resolveMedia(x.id).catch(()=>null):x.audio;
+   const src=(x.resolve===true||x.src==='adapter')?await resolveMedia(x.id,x).catch(()=>null):x.audio;
    if(n!==seq.current)return;
    if(!src){setErr('Audio no disponible para esta pista.');return}
    a.src=src;
@@ -166,7 +167,7 @@ export function PlayerProvider({children}:{children:ReactNode}){
    retried.current=true;
    const id=c.id;
    setLoading(true);
-   resolveMedia(id).then(url=>{
+   resolveMedia(id,c).then(url=>{
     if(!url||s.current.cur?.id!==id||url===a.src)return;
     a.src=url;
     a.load();
@@ -177,9 +178,46 @@ export function PlayerProvider({children}:{children:ReactNode}){
   return()=>a.removeEventListener('error',recover);
  },[]);
 
+ // Keep BOTH the Web Media Session API (Chrome/PWA/iOS) and the native Android
+ // MediaSessionCompat service in sync. The native side is what produces the
+ // MediaStyle notification and the HyperOS/HyperIsland media card, which the
+ // plain WebView Media Session API cannot do inside a Capacitor app.
+ useEffect(()=>{if(!cur)return;
+  const meta={title:cur.title,artist:cur.artist,album:cur.album||'',artwork:cur.cover?[{src:cur.cover}]:[]};
+  try{
+   if('mediaSession' in navigator)navigator.mediaSession.metadata=new MediaMetadata(meta);
+  }catch{}
+  MediaSession.setMetadata(meta).catch(()=>{});
+ },[cur]);
+
+ useEffect(()=>{
+  MediaSession.setPlaybackState({playbackState:playing?'playing':'paused'}).catch(()=>{});
+  try{if('mediaSession' in navigator)navigator.mediaSession.playbackState=playing?'playing':'paused'}catch{}
+ },[playing]);
+
+ useEffect(()=>{
+  if(!dur)return;
+  MediaSession.setPositionState({duration:dur,position:Math.min(t,dur),playbackRate:1}).catch(()=>{});
+ },[t,dur]);
+
+ // Register native media-button / notification actions once.
+ useEffect(()=>{
+  const on=(action:'play'|'pause'|'previoustrack'|'nexttrack'|'stop'|'seekbackward'|'seekforward'|'seekto',handler:(d:{seekTime?:number|null})=>void)=>{
+   MediaSession.setActionHandler({action},handler).catch(()=>{});
+  };
+  on('play',()=>{void a.play().catch(()=>{})});
+  on('pause',()=>a.pause());
+  on('previoustrack',()=>{if(s.current.cur)step(-1)});
+  on('nexttrack',()=>step(1));
+  on('stop',()=>a.pause());
+  on('seekbackward',()=>{a.currentTime=Math.max(0,a.currentTime-10)});
+  on('seekforward',()=>{a.currentTime=a.currentTime+10});
+  on('seekto',d=>{if(d.seekTime!=null&&isFinite(d.seekTime))a.currentTime=Math.max(0,d.seekTime)});
+ },[]);
+
+ // Legacy Web Media Session action handlers (browsers / PWA on web).
  useEffect(()=>{if(!cur||!('mediaSession' in navigator))return;
   try{
-   navigator.mediaSession.metadata=new MediaMetadata({title:cur.title,artist:cur.artist,album:cur.album||'',artwork:cur.cover?[{src:cur.cover}]:[]});
    navigator.mediaSession.setActionHandler('previoustrack',()=>step(-1));
    navigator.mediaSession.setActionHandler('nexttrack',()=>step(1));
    navigator.mediaSession.setActionHandler('play',()=>{void a.play().catch(()=>{})});
