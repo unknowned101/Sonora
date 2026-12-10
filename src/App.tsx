@@ -1,4 +1,4 @@
-import {useEffect,useState,type CSSProperties} from 'react';
+import {useEffect,useRef,useState,type CSSProperties} from 'react';
 import {Track,PL} from './lib/types';
 import {PlayerProvider,usePlayer} from './player';
 import {useStored} from './lib/store';
@@ -6,7 +6,7 @@ import {fetchItems} from './services/catalogAdapter';
 import type {CatalogItem} from './services/catalogAdapter';
 import {useLyrics} from './lib/lyrics';
 import {LocalNotifications} from '@capacitor/local-notifications';
-import {I,Cover,List,Shelf,Ask,Sheet,fmt,useFav} from './ui';
+import {I,Cover,List,Shelf,Sheet,fmt,useFav,PlaylistCover} from './ui';
 
 const go=(hash:string)=>{location.hash=hash};
 const toTrack=(item:CatalogItem):Track=>({
@@ -69,7 +69,7 @@ function Home(){const [history]=useStored<Track[]>('history',[]),[favorites]=use
  const hour=new Date().getHours(),greeting=hour<12?'Buenos días':hour<20?'Buenas tardes':'Buenas noches';
  return <><header className="top"><h1>{greeting}</h1><button className="ic" aria-label="Ajustes" onClick={()=>go('#/settings')}><I n="gear"/></button></header>
   <div className="quick"><button onClick={()=>go('#/library')}><span className="qfav"><I n="heart" fill s={20}/></span>Favoritas<small>{favorites.length}</small></button>
-   {playlists.slice(0,5).map(list=><button key={list.id} onClick={()=>go('#/library')}><Cover src={list.tracks[0]?.cover} s={48} t={list.name} r={4}/>{list.name}</button>)}
+   {playlists.slice(0,5).map(list=><button key={list.id} onClick={()=>go('#/library')}><PlaylistCover list={list} s={48} r={4}/>{list.name}</button>)}
   </div>
   <Shelf title="Volver a escuchar" items={history.slice(0,12)}/>
   <Shelf title="Recomendadas" items={recommended}/>
@@ -77,23 +77,43 @@ function Home(){const [history]=useStored<Track[]>('history',[]),[favorites]=use
  </>;
 }
 
+function CreatePlaylist({close,ok}:{close:()=>void;ok:(name:string,cover?:string)=>void}){const [name,setName]=useState(''),[cover,setCover]=useState('');
+ return <Sheet title="Nueva playlist" close={close}>
+  <input autoFocus placeholder="Nombre de la playlist" value={name} onChange={e=>setName(e.target.value)}/>
+  <input placeholder="URL de portada (opcional)" value={cover} onChange={e=>setCover(e.target.value)}/>
+  <p className="muted" style={{margin:'8px 0'}}>Si no elegís imagen, la portada se arma con las canciones de la playlist.</p>
+  <button className="btn" disabled={!name.trim()} onClick={()=>{ok(name.trim(),cover.trim()||undefined);close()}}>Crear</button>
+ </Sheet>;
+}
+
 function Library(){const [favorites,setFavorites]=useStored<Track[]>('favs',[]),[playlists,setPlaylists]=useStored<PL[]>('playlists',[]),[history]=useStored<Track[]>('history',[]),[showCreate,setShowCreate]=useState(false),[tab,setTab]=useState<'favorites'|'playlists'|'history'>('favorites');
  const items=tab==='favorites'?favorites:tab==='history'?history:playlists.flatMap(list=>list.tracks);
  return <><header className="top"><h1>Biblioteca</h1><button className="ic" aria-label="Nueva playlist" onClick={()=>setShowCreate(true)}><I n="plus"/></button></header>
   <div className="chips"><button className={tab==='favorites'?'on':''} onClick={()=>setTab('favorites')}>Favoritas</button><button className={tab==='playlists'?'on':''} onClick={()=>setTab('playlists')}>Playlists</button><button className={tab==='history'?'on':''} onClick={()=>setTab('history')}>Historial</button></div>
-  {tab==='playlists'&&playlists.map(list=><section key={list.id}><h2>{list.name}</h2><List items={list.tracks}/></section>)}
+  {tab==='playlists'&&playlists.map(list=><section key={list.id}><div className="plhead"><PlaylistCover list={list} s={72}/><h2>{list.name}</h2></div><List items={list.tracks}/></section>)}
   {tab!=='playlists'&&<List items={items}/>}
   {!items.length&&tab!=='playlists'&&<p className="note">Todavía no hay canciones en esta sección.</p>}
   {tab==='playlists'&&!playlists.length&&<p className="note">Creá una playlist para organizar tus canciones.</p>}
-  {showCreate&&<Ask title="Nueva playlist" cta="Crear" close={()=>setShowCreate(false)} ok={name=>setPlaylists(current=>[...current,{id:crypto.randomUUID(),name,tracks:[]}])}/>}
+  {showCreate&&<CreatePlaylist close={()=>setShowCreate(false)} ok={(name,cover)=>setPlaylists(current=>[...current,{id:crypto.randomUUID(),name,cover,tracks:[]}])}/>}
  </>;
 }
 
-function Lyrics(){const player=usePlayer(),{r,st}=useLyrics(player.cur,player.dur,true);
+function Lyrics(){const player=usePlayer(),{r,st}=useLyrics(player.cur,player.dur,true),[active,setActive]=useState(-1),box=useRef<HTMLDivElement|null>(null);
+ useEffect(()=>{
+  if(!r?.synced){setActive(-1);return}
+  let i=-1;
+  for(let k=0;k<r.synced.length;k++){if(r.synced[k].t<=player.t+0.15)i=k;else break}
+  setActive(i);
+ },[player.t,r]);
+ useEffect(()=>{
+  if(active<0)return;
+  const el=box.current?.children[active] as HTMLElement|undefined;
+  el?.scrollIntoView({block:'center',behavior:'smooth'});
+ },[active]);
  if(st==='load'||st==='idle')return <p className="note">Buscando letra…</p>;
  if(st==='err')return <p className="note">No se pudo buscar la letra. Revisá tu conexión.</p>;
  if(!r)return <p className="note">No hay letra de esta canción en LRCLIB.</p>;
- return <div className="lyr">{r.synced?r.synced.map((line,index)=><p key={index} className={Math.abs(line.t-player.t)<1?'on':''} onClick={()=>player.seek(line.t)}>{line.s||'♪'}</p>):<p className="plain">{r.plain}</p>}</div>;
+ return <div className="lyr" ref={box}>{r.synced?r.synced.map((line,index)=><p key={index} className={index===active?'on':''} onClick={()=>player.seek(line.t)}>{line.s||'♪'}</p>):<p className="plain">{r.plain}</p>}</div>;
 }
 
 function FullPlayer({close}:{close:()=>void}){const p=usePlayer(),[showLyrics,setShowLyrics]=useState(false),[fav,toggleFav]=useFav(p.cur);

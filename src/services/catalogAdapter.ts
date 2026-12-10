@@ -201,13 +201,70 @@ async function searchJiosaavn(query: string): Promise<CatalogItem[]> {
   return [];
 }
 
-// Match a YouTube search result to a direct JioSaavn CDN stream. JioSaavn
-// links are static, CORS-enabled and Range-capable, so they play reliably in
+function norm(value: unknown): string {
+  return String(value || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+function tokens(value: unknown): Set<string> {
+  return new Set(norm(value).split(' ').filter(word => word.length > 2));
+}
+
+function overlap(a: Set<string>, b: Set<string>): number {
+  let count = 0;
+  a.forEach(word => { if (b.has(word)) count++; });
+  return count;
+}
+
+// Match a YouTube search result to a direct JioSaavn stream. JioSaavn links
+// are static, CORS-enabled and Range-capable, so they play reliably in
 // Android WebView even when public YouTube extractors are rate limited.
-async function resolveJiosaavnMatch(query: string): Promise<string | null> {
-  const list = await searchJiosaavn(query);
-  const match = list.find(item => item.audioUrl);
-  return match?.audioUrl || null;
+// Prefer the candidate whose title/artist best matches the YouTube result.
+async function resolveJiosaavnMatch(title: string, artist: string): Promise<CatalogItem | null> {
+  const list = await searchJiosaavn(`${title} ${artist}`.trim());
+  if (!list.length) return null;
+  const titleTokens = tokens(title);
+  const artistTokens = tokens(artist);
+  let best: CatalogItem | null = null;
+  let bestScore = -1;
+  for (const item of list) {
+    const titleHit = overlap(titleTokens, tokens(item.title));
+    if (!titleHit) continue;
+    const score = titleHit * 3 + overlap(artistTokens, tokens(item.artist)) * 2;
+    if (score > bestScore) { bestScore = score; best = item; }
+  }
+  return best;
+}
+
+// YouTube thumbnails from Piped/Invidious default to hqdefault (480x360).
+// Ask for the highest-resolution frame instead so the large player looks sharp.
+function hdThumb(url: string, videoId: string): string {
+  const id = videoId || youtubeId(url);
+  return id ? `https://i.ytimg.com/vi/${id}/maxresdefault.jpg` : url;
+}
+
+// Resolve a direct audio URL for every search result up front. This is what
+// lets Android start playback synchronously inside the tap gesture; resolving
+// after an await can be blocked by the WebView autoplay policy.
+async function enrichAudio(items: CatalogItem[]): Promise<CatalogItem[]> {
+  const out = items.map(item => ({...item}));
+  let next = 0;
+  const worker = async () => {
+    while (next < out.length) {
+      const item = out[next++];
+      try {
+        const match = await resolveJiosaavnMatch(item.title, item.artist);
+        if (match?.audioUrl) item.audioUrl = match.audioUrl;
+        if (match?.coverUrl) item.coverUrl = match.coverUrl;
+      } catch {}
+    }
+  };
+  await Promise.all(Array.from({length: out.length}, worker));
+  return out;
 }
 
 function youtubeId(url: unknown): string {
@@ -232,7 +289,7 @@ async function searchPiped(query: string): Promise<CatalogItem[]> {
           id: 'yt:' + id,
           title,
           artist,
-          coverUrl: secureUrl(item.thumbnail),
+          coverUrl: hdThumb(secureUrl(item.thumbnail), id),
           duration: Number(item.duration) || 0,
           isPrimary: index < 5
         } as CatalogItem;
@@ -256,7 +313,7 @@ async function searchPiped(query: string): Promise<CatalogItem[]> {
           id: 'yt:' + item.videoId,
           title,
           artist,
-          coverUrl: secureUrl(item.videoThumbnails?.[0]?.url),
+          coverUrl: hdThumb(secureUrl(item.videoThumbnails?.[0]?.url), item.videoId),
           duration: Number(item.lengthSeconds) || 0,
           isPrimary: index < 5
         } as CatalogItem;
@@ -267,15 +324,23 @@ async function searchPiped(query: string): Promise<CatalogItem[]> {
   return invidious || [];
 }
 
+const searchCache = new Map<string,{items:CatalogItem[];at:number}>();
+const SEARCH_TTL = 3 * 60 * 1000;
+
 export async function fetchItems(query: string): Promise<CatalogItem[]> {
   if (!query.trim()) return [];
   const q = query.trim();
+  const key = q.toLowerCase();
+  const hit = searchCache.get(key);
+  if (hit && Date.now() - hit.at < SEARCH_TTL) return hit.items;
 
   // The catalog is YouTube-only: Piped + Invidious index the full YouTube
   // library, including Argentine and international artists that JioSaavn
   // does not carry ("Super Quinteto", "Luck Ra", "Hola Perdida", etc.).
-  // Audio is still resolved on demand through resolveMedia().
-  return searchPiped(q);
+  // Audio is resolved up front so a tap can start it synchronously.
+  const items = await enrichAudio(await searchPiped(q));
+  searchCache.set(key, {items, at: Date.now()});
+  return items;
 }
 
 async function resolveJiosaavn(id: string): Promise<string | null> {
@@ -363,8 +428,8 @@ async function resolveUncached(rawId: string, hint?: {title?: string;artist?: st
   // extracting the actual YouTube audio when no match exists.
   const meta = hint?.title ? {title: hint.title, artist: hint.artist || ''} : ytMeta.get(id);
   if (meta?.title) {
-    const direct = await resolveJiosaavnMatch(`${meta.title} ${meta.artist}`.trim()).catch(() => null);
-    if (direct) return direct;
+    const match = await resolveJiosaavnMatch(meta.title, meta.artist).catch(() => null);
+    if (match?.audioUrl) return match.audioUrl;
   }
 
   return (await resolvePiped(ytId)) || (await resolveInvidious(ytId));
