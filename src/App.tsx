@@ -10,7 +10,7 @@ import {I,Cover,List,Shelf,Ask,Sheet} from './ui';
 const go=(hash:string)=>{location.hash=hash};
 const toTrack=(item:CatalogItem):Track=>({
  id:item.id,title:item.title,artist:item.artist,cover:item.coverUrl||undefined,
- dur:item.duration,src:'adapter',resolve:true
+ dur:item.duration,src:'adapter',resolve:true,audio:item.audioUrl||undefined
 });
 
 function useOnline(){const [online,setOnline]=useState(navigator.onLine);

@@ -1,41 +1,133 @@
 import {createContext,useContext,useEffect,useRef,useState,ReactNode} from 'react';
-import {Track} from './lib/types';import {getBlob,useStored} from './lib/store';import {resolveMedia} from './services/catalogAdapter';
+import {Track} from './lib/types';
+import {getBlob,useStored} from './lib/store';
+import {resolveMedia} from './services/catalogAdapter';
+
 export const playable=(t:Track)=>!!(t.audio||t.local||t.resolve||t.src==='adapter');
 type Rep='off'|'one'|'all';
 type P={cur?:Track;playing:boolean;loading:boolean;t:number;dur:number;queue:Track[];shuffle:boolean;repeat:Rep;err:string;
  play:(t:Track,q?:Track[])=>void;toggle:()=>void;next:()=>void;prev:()=>void;seek:(s:number)=>void;vol:(v:number)=>void;
  setShuffle:(b:boolean)=>void;cycle:()=>void;enqueue:(t:Track)=>void};
 const Ctx=createContext<P>(null!);export const usePlayer=()=>useContext(Ctx);
+
+// 120 ms of silence. Android WebView only grants media playback after a real
+// user gesture; playing this once on the first tap unlocks the <audio> element
+// so later async resolutions (network) can start playback without being blocked.
+const SILENT_WAV='data:audio/wav;base64,UklGRuQDAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YcADAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICA=';
+
+function playError(error:unknown):string{
+ const name=(error as DOMException|null)?.name;
+ if(name==='NotAllowedError')return 'Toca reproducir para iniciar el audio.';
+ if(name==='NotSupportedError')return 'Audio no disponible para esta pista.';
+ return 'No se pudo reproducir. Revisa tu conexión y toca reproducir para volver a intentar.';
+}
+
 export function PlayerProvider({children}:{children:ReactNode}){
- const a=useRef(new Audio()).current,seq=useRef(0),obj=useRef(''),[cur,setCur]=useState<Track>(),[playing,setPlaying]=useState(false),[loading,setLoading]=useState(false),
- [t,setT]=useState(0),[dur,setDur]=useState(0),[queue,setQueue]=useState<Track[]>([]),[shuffle,setShuffle]=useState(false),
- [repeat,setRepeat]=useState<Rep>('off'),[err,setErr]=useState(''),[,setHist]=useStored<Track[]>('history',[]);
+ const audioRef=useRef<HTMLAudioElement|null>(null);
+ if(!audioRef.current)audioRef.current=new Audio();
+ const a=audioRef.current;
+ const seq=useRef(0),obj=useRef(''),unlocked=useRef(false),retried=useRef(false);
+ const [cur,setCur]=useState<Track>(),[playing,setPlaying]=useState(false),[loading,setLoading]=useState(false),
+  [t,setT]=useState(0),[dur,setDur]=useState(0),[queue,setQueue]=useState<Track[]>([]),[shuffle,setShuffle]=useState(false),
+  [repeat,setRepeat]=useState<Rep>('off'),[err,setErr]=useState(''),[,setHist]=useStored<Track[]>('history',[]);
  const s=useRef({queue,cur,shuffle,repeat});s.current={queue,cur,shuffle,repeat};
+
+ // Keep the element attached to the document. Some Android WebView builds
+ // pause or reject playback for detached/media elements when the app is
+ // backgrounded. crossOrigin is deliberately left unset: media elements can
+ // play cross-origin streams without CORS, while setting it to "anonymous"
+ // makes streams without CORS headers fail.
+ useEffect(()=>{
+  a.preload='auto';
+  a.setAttribute('playsinline','');
+  a.style.display='none';
+  document.body.appendChild(a);
+  const unlock=()=>{
+   if(unlocked.current||a.currentSrc||a.src)return;
+   unlocked.current=true;
+   try{
+    a.src=SILENT_WAV;
+    const p=a.play();
+    if(p&&typeof p.then==='function')p.then(()=>{
+     // Only clean up if load() has not replaced the silent source meanwhile.
+     if(a.src===SILENT_WAV){a.pause();a.removeAttribute('src');a.load()}
+    }).catch(()=>{});
+   }catch{}
+  };
+  document.addEventListener('pointerdown',unlock,true);
+  document.addEventListener('touchstart',unlock,true);
+  return()=>{
+   document.removeEventListener('pointerdown',unlock,true);
+   document.removeEventListener('touchstart',unlock,true);
+   a.pause();a.remove();
+  };
+ },[]);
+
+ function unlockAudio(){
+  if(unlocked.current)return;
+  unlocked.current=true;
+  try{
+   if(a.currentSrc||a.src)return;
+   a.src=SILENT_WAV;
+   const p=a.play();
+   if(p&&typeof p.then==='function')p.then(()=>{
+    if(a.src===SILENT_WAV){a.pause();a.removeAttribute('src');a.load()}
+   }).catch(()=>{});
+  }catch{}
+ }
+
  async function load(x:Track){
   const n=++seq.current;
-  // Publish the selection synchronously so the dock appears before network resolution.
+  retried.current=false;
+  // Publish the selection synchronously so the dock appears immediately.
   setCur(x);setLoading(true);setPlaying(false);setErr('');setT(0);setDur(0);
   a.pause();
-  // Leave crossOrigin unset: some third-party stream hosts do not send CORS headers.
   a.removeAttribute('crossorigin');
-  a.removeAttribute('src');a.load();
+  unlockAudio();
   if(obj.current){URL.revokeObjectURL(obj.current);obj.current=''}
+
+  // Adapter tracks carry a direct CDN URL. Start it inside the click handler
+  // (before any await) so Android's user-gesture requirement is satisfied.
+  const direct=x.audio;
+  if(direct){
+   a.src=direct;
+   a.load();
+   void a.play().catch(e=>{if(n===seq.current&&(e as DOMException)?.name!=='AbortError')setErr(playError(e))});
+   setHist(h=>[x,...h.filter(y=>y.id!==x.id)].slice(0,50));
+  }else{
+   a.removeAttribute('src');
+   a.load();
+  }
+
   try{
    const b=await getBlob(x.id);
-   const src=b?undefined:(x.resolve===true||x.src==='adapter')?await resolveMedia(x.id).catch(()=>null):x.audio;
    if(n!==seq.current)return;
-   const url=b?URL.createObjectURL(b):src;
-   if(!url){setErr('Audio no disponible para esta canción');return}
-   if(b)obj.current=url;
-   a.src=url;
+   if(b){
+    // A downloaded copy always wins so playback also works offline.
+    const url=URL.createObjectURL(b);
+    obj.current=url;
+    a.src=url;
+    a.load();
+    setHist(h=>[x,...h.filter(y=>y.id!==x.id)].slice(0,50));
+    try{await a.play()}catch(e){if(n===seq.current)setErr(playError(e))}
+    return;
+   }
+   if(direct)return;
+
+   const src=(x.resolve===true||x.src==='adapter')?await resolveMedia(x.id).catch(()=>null):x.audio;
+   if(n!==seq.current)return;
+   if(!src){setErr('Audio no disponible para esta pista.');return}
+   a.src=src;
+   a.load();
    setHist(h=>[x,...h.filter(y=>y.id!==x.id)].slice(0,50));
-   try{await a.play()}catch{if(n===seq.current)setErr('No se pudo reproducir. Revisa tu conexión y toca reproducir para volver a intentar.')}
+   try{await a.play()}catch(e){if(n===seq.current)setErr(playError(e))}
   }catch{
    if(n===seq.current)setErr('No se pudo cargar el audio. Revisa tu conexión y vuelve a intentarlo.');
   }finally{
    if(n===seq.current)setLoading(false);
   }
  }
+
  function step(dir:1|-1,auto=false){
   const {queue:q,cur:c,shuffle:sh,repeat:rp}=s.current;if(!q.length)return;
   if(auto&&rp==='one'){a.currentTime=0;void a.play().catch(()=>setErr('No se pudo reanudar el audio.'));return}
@@ -43,15 +135,76 @@ export function PlayerProvider({children}:{children:ReactNode}){
   let j=sh&&dir===1?Math.floor(Math.random()*q.length):q.findIndex(x=>x.id===c?.id)+dir;
   if(j>=q.length){if(rp==='all')j=0;else{setPlaying(false);return}}if(j<0)j=q.length-1;void load(q[j]);
  }
+
  useEffect(()=>{
-  const e:[string,()=>void][]=[['ended',()=>step(1,true)],['timeupdate',()=>setT(a.currentTime)],['loadedmetadata',()=>setDur(a.duration||0)],['play',()=>setPlaying(true)],['pause',()=>setPlaying(false)]];
-  e.forEach(([n,f])=>a.addEventListener(n,f));return()=>e.forEach(([n,f])=>a.removeEventListener(n,f))},[]);
+  const ended=()=>{if(a.src!==SILENT_WAV)step(1,true)};
+  const e:[string,()=>void][]=[
+   ['ended',ended],
+   ['timeupdate',()=>setT(a.currentTime)],
+   ['loadedmetadata',()=>setDur(isFinite(a.duration)?a.duration:0)],
+   ['durationchange',()=>setDur(isFinite(a.duration)?a.duration:0)],
+   ['play',()=>setPlaying(true)],
+   ['playing',()=>{setPlaying(true);setLoading(false)}],
+   ['pause',()=>setPlaying(false)],
+   ['waiting',()=>setLoading(true)],
+   ['canplay',()=>setLoading(false)]
+  ];
+  e.forEach(([n,f])=>a.addEventListener(n,f));
+  return()=>e.forEach(([n,f])=>a.removeEventListener(n,f))
+ },[]);
+
+ // If a direct CDN link is rejected (expired token, regional block, etc.)
+ // transparently resolve a fresh media URL once before surfacing an error.
+ useEffect(()=>{
+  const recover=()=>{
+   const c=s.current.cur;
+   if(!c||retried.current)return;
+   if(!a.currentSrc&&!a.src)return;
+   const code=a.error?.code;
+   if(code===1)return; // MEDIA_ERR_ABORTED: caused by us changing the source.
+   if(c.src!=='adapter'&&!c.resolve)return;
+   retried.current=true;
+   const id=c.id;
+   setLoading(true);
+   resolveMedia(id).then(url=>{
+    if(!url||s.current.cur?.id!==id||url===a.src)return;
+    a.src=url;
+    a.load();
+    void a.play().catch(()=>{});
+   }).catch(()=>{}).finally(()=>{if(s.current.cur?.id===id)setLoading(false)});
+  };
+  a.addEventListener('error',recover);
+  return()=>a.removeEventListener('error',recover);
+ },[]);
+
  useEffect(()=>{if(!cur||!('mediaSession' in navigator))return;
-  navigator.mediaSession.metadata=new MediaMetadata({title:cur.title,artist:cur.artist,album:cur.album||'',artwork:cur.cover?[{src:cur.cover}]:[]});
-  navigator.mediaSession.setActionHandler('previoustrack',()=>step(-1));navigator.mediaSession.setActionHandler('nexttrack',()=>step(1))},[cur]);
+  try{
+   navigator.mediaSession.metadata=new MediaMetadata({title:cur.title,artist:cur.artist,album:cur.album||'',artwork:cur.cover?[{src:cur.cover}]:[]});
+   navigator.mediaSession.setActionHandler('previoustrack',()=>step(-1));
+   navigator.mediaSession.setActionHandler('nexttrack',()=>step(1));
+   navigator.mediaSession.setActionHandler('play',()=>{void a.play().catch(()=>{})});
+   navigator.mediaSession.setActionHandler('pause',()=>a.pause());
+  }catch{}
+ },[cur]);
+
  const v:P={cur,playing,loading,t,dur,queue,shuffle,repeat,err,
-  play:(x,q)=>{if(q)setQueue(q.filter(playable));else if(!s.current.queue.some(y=>y.id===x.id))setQueue([x]);s.current.queue=q?q.filter(playable):s.current.queue;void load(x)},
-  toggle:()=>{if(!cur||loading)return;if(a.paused)void a.play().then(()=>setErr('')).catch(()=>setErr('No se pudo reproducir. Revisa tu conexión.'));else a.pause()},next:()=>step(1),prev:()=>{if(a.currentTime>3)a.currentTime=0;else step(-1)},
-  seek:n=>{a.currentTime=n},vol:n=>{a.volume=n},setShuffle,cycle:()=>setRepeat(r=>r==='off'?'all':r==='all'?'one':'off'),
-  enqueue:x=>playable(x)&&setQueue(q=>q.some(y=>y.id===x.id)?q:[...q,x])};
- return <Ctx.Provider value={v}>{children}</Ctx.Provider>}
+  play:(x,q)=>{
+   const list=q?q.filter(playable):(s.current.queue.some(y=>y.id===x.id)?s.current.queue:[x]);
+   setQueue(list);s.current.queue=list;void load(x)
+  },
+  toggle:()=>{
+   if(!cur||loading)return;
+   if(!a.currentSrc||a.error){void load(cur);return}
+   if(a.paused)void a.play().then(()=>setErr('')).catch(e=>setErr(playError(e)));else a.pause()
+  },
+  next:()=>step(1),prev:()=>{if(a.currentTime>3)a.currentTime=0;else step(-1)},
+  seek:n=>{if(isFinite(n))a.currentTime=Math.max(0,Math.min(n,dur||n))},
+  vol:n=>{a.volume=Math.max(0,Math.min(1,n))},
+  setShuffle,cycle:()=>setRepeat(r=>r==='off'?'all':r==='all'?'one':'off'),
+  enqueue:x=>{
+   if(!playable(x))return;
+   const list=s.current.queue.some(y=>y.id===x.id)?s.current.queue:[...s.current.queue,x];
+   setQueue(list);s.current.queue=list
+  }};
+ return <Ctx.Provider value={v}>{children}</Ctx.Provider>
+}
