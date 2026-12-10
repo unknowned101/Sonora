@@ -259,7 +259,8 @@ export async function fetchItems(query: string): Promise<CatalogItem[]> {
 async function resolveJiosaavn(id: string): Promise<string | null> {
   return firstSuccess(JIOSAAVN_APIS.map(base => async () => {
     const data = await requestJson(`${base}/api/songs/${encodeURIComponent(id)}`);
-    const song = data?.data ?? data;
+    const payload = data?.data ?? data;
+    const song = Array.isArray(payload) ? payload[0] : payload;
     const url = audioOf(song);
     if (!url) throw new Error('JioSaavn sin audio');
     return url;
