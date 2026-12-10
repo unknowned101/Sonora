@@ -11,25 +11,31 @@ const PIPED_SERVERS = [
   'https://' + 'pipedapi' + '.kavin.rocks',
   'https://' + 'pipedapi' + '.darkness.services',
   'https://' + 'piped-api' + '.garudalinux.org',
-  'https://' + 'pipedapi' + '.r4fo.com',
   'https://' + 'api.piped' + '.private.coffee'
 ];
 
 const INVIDIOUS_SERVERS = [
   'https://' + 'inv.nadeko' + '.net',
   'https://' + 'invidious.nerdvpn' + '.de',
-  'https://' + 'invidious.f5' + '.si',
-  'https://' + 'yewtu' + '.be',
-  'https://' + 'inv.tux' + '.pizza'
+  'https://' + 'yewtu' + '.be'
 ];
 
-async function fetchJson(url: string): Promise<any> {
+const AUDIO_BRIDGES = [
+  'https://' + 'api.cobalt' + '.tools',
+  'https://' + 'cobalt' + '.api.timelessnesses.me'
+];
+
+async function fetchJson(url: string, options?: RequestInit): Promise<any> {
   try {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 7000);
     const res = await fetch(url, {
+      ...options,
       signal: controller.signal,
-      headers: { Accept: 'application/json' }
+      headers: {
+        Accept: 'application/json',
+        ...(options?.headers || {})
+      }
     });
     clearTimeout(timeout);
     if (res.ok) return await res.json();
@@ -83,7 +89,24 @@ export async function fetchItems(query: string): Promise<CatalogItem[]> {
 }
 
 export async function resolveMedia(id: string): Promise<string | null> {
-  // 1. Probar Invidious primero con proxy local (evita bloqueo de IP en Android)
+  const ytUrl = 'https://' + 'youtu.be/' + id;
+
+  for (const bridge of AUDIO_BRIDGES) {
+    const data = await fetchJson(`${bridge}/`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json'
+      },
+      body: JSON.stringify({
+        url: ytUrl,
+        downloadMode: 'audio',
+        audioFormat: 'mp3'
+      })
+    });
+    if (data?.url) return data.url;
+  }
+
   for (const base of INVIDIOUS_SERVERS) {
     const data = await fetchJson(`${base}/api/v1/videos/${id}?local=true`);
     if (data?.adaptiveFormats?.length) {
@@ -91,20 +114,6 @@ export async function resolveMedia(id: string): Promise<string | null> {
       if (m4a?.url) {
         return m4a.url.startsWith('/') ? `${base}${m4a.url}` : m4a.url;
       }
-      const anyAudio = data.adaptiveFormats.find((f: any) => f.type?.startsWith('audio/'));
-      if (anyAudio?.url) {
-        return anyAudio.url.startsWith('/') ? `${base}${anyAudio.url}` : anyAudio.url;
-      }
-    }
-  }
-
-  // 2. Respaldo con Piped (priorizando audio/mp4 compatible con Android)
-  for (const base of PIPED_SERVERS) {
-    const data = await fetchJson(`${base}/streams/${id}`);
-    if (data?.audioStreams?.length) {
-      const m4a = data.audioStreams.find((s: any) => s.mimeType?.includes('mp4'));
-      if (m4a?.url) return m4a.url;
-      if (data.audioStreams[0]?.url) return data.audioStreams[0].url;
     }
   }
 
