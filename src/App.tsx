@@ -188,7 +188,11 @@ export default function App(){
   NativeApp.addListener('backButton',()=>{
    if(runBack())return;
    const hash=location.hash;
-   if(hash&&hash!=='#/'&&hash!=='#'){location.hash='#/';return}
+   if(hash&&hash!=='#/'&&hash!=='#'){
+    // Return to the previous in-app screen when possible; otherwise Home.
+    if(history.length>1)history.back();else location.hash='#/';
+    return;
+   }
    NativeApp.minimizeApp().catch(()=>{});
   }).then(l=>{listener=l}).catch(()=>{});
   return ()=>{listener?.remove()};
