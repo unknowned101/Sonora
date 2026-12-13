@@ -42,6 +42,7 @@ h1{font-size:28px;font-weight:750;letter-spacing:-.02em;line-height:1.1}h2{font-
 .hero::after{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(transparent 40%,var(--bg))}
 .hero .back{position:absolute;left:8px;top:calc(8px + var(--top))}.hero h1{margin-top:10px}
 .actions{display:flex;align-items:center;gap:4px;margin:8px 0}.actions span{flex:1}.actions .ic:first-child{font-size:14px;color:var(--m);padding:0 10px}
+.actions .dlpl{width:auto;margin:0 0 0 auto;padding:10px 16px;font-size:13px;display:inline-flex;align-items:center;gap:8px;white-space:nowrap}
 .play{width:56px;height:56px;border-radius:50%;background:var(--a);color:var(--ai);display:grid;place-items:center}.play:active{transform:scale(.94)}.play:disabled{opacity:.35}
 .play.big{width:72px;height:72px}
 .dock{position:fixed;left:0;right:0;bottom:0;z-index:10;background:linear-gradient(transparent,var(--bg) 28px)}

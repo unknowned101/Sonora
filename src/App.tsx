@@ -135,12 +135,34 @@ function ArtistPage({name}:{name:string}){
 function PlaylistPage({id}:{id:string}){
  const [playlists,setPlaylists]=useStored<PL[]>('playlists',[]),P=usePlayer();
  const [showEdit,setShowEdit]=useState(false),[rename,setRename]=useState(false),[editCover,setEditCover]=useState(false),[del,setDel]=useState(false);
+ const [downloads,setDownloads]=useStored<Track[]>('downloads',[]),[dlProg,setDlProg]=useState<{done:number;total:number;frac:number}|null>(null),[dlMsg,setDlMsg]=useState('');
  const list=playlists.find(x=>x.id===id);
  if(!list)return <><header className="top"><button className="ic" aria-label="Volver" onClick={()=>go('#/library')}><I n="back"/></button><h1>Playlist</h1></header><p className="note">Esta playlist ya no existe.</p></>;
  const update=(f:(l:PL)=>PL)=>setPlaylists(p=>p.map(l=>l.id===id?f(l):l));
+ const canDownload=(t:Track)=>!t.local&&(t.downloadable||!!t.audio||!!t.resolve||t.src==='adapter');
+ const runDownload=async()=>{
+  if(!list||dlProg)return;
+  const have=new Set(downloads.map(t=>t.id)),seen=new Set<string>();
+  const targets=list.tracks.filter(t=>{if(!canDownload(t)||have.has(t.id)||seen.has(t.id))return false;seen.add(t.id);return true});
+  if(!targets.length){setDlMsg(list.tracks.length?'Las canciones de esta playlist ya están descargadas.':'Esta playlist no tiene canciones.');return}
+  setDlMsg('');setDlProg({done:0,total:targets.length,frac:0});
+  let saved=downloads.slice(),ok=0,fail=0;
+  for(let i=0;i<targets.length;i++){
+   const t=targets[i];
+   try{await download(t,f=>setDlProg({done:i,total:targets.length,frac:f}));saved=[t,...saved.filter(x=>x.id!==t.id)];setDownloads(()=>[...saved]);ok++}
+   catch{fail++}
+   setDlProg({done:i+1,total:targets.length,frac:0});
+  }
+  setDlProg(null);
+  setDlMsg(fail?`${ok} descargadas y ${fail} no se pudieron descargar.`:`${ok} canciones descargadas.`);
+ };
  return <><header className="top"><button className="ic" aria-label="Volver" onClick={()=>history.length>1?history.back():go('#/library')}><I n="back"/></button><h1>Playlist</h1><button className="ic" aria-label="Opciones" onClick={()=>setShowEdit(true)}><I n="more"/></button></header>
   <div className="hero" style={{'--img':(list.cover||list.tracks.find(t=>t.cover)?.cover)?`url("${list.cover||list.tracks.find(t=>t.cover)?.cover}")`:undefined} as CSSProperties}><PlaylistCover list={list} s="min(52vw,210px)" r={10}/><h1>{list.name}</h1><small>{list.tracks.length} canciones</small></div>
-  <div className="actions"><button className="play" aria-label="Reproducir todo" disabled={!list.tracks.length} onClick={()=>list.tracks.length&&P.play(list.tracks[0],list.tracks)}><I n="play" s={26}/></button></div>
+  <div className="actions"><button className="play" aria-label="Reproducir todo" disabled={!list.tracks.length} onClick={()=>list.tracks.length&&P.play(list.tracks[0],list.tracks)}><I n="play" s={26}/></button>
+   <button className="btn ghost dlpl" disabled={!!dlProg||!list.tracks.length} onClick={runDownload}><I n="download" s={18}/>{dlProg?`Descargando ${Math.round(((dlProg.done+dlProg.frac)/dlProg.total)*100)}%`:'Descargar playlist'}</button>
+  </div>
+  {dlProg&&<p className="note">{dlProg.done} de {dlProg.total} canciones · se descargan una por una</p>}
+  {dlMsg&&<p className="note">{dlMsg}</p>}
   {!list.tracks.length&&<p className="note">Todavía no agregaste canciones. Usá el menú de una canción → “Agregar a una playlist”.</p>}
   <List items={list.tracks} onRemove={t=>update(l=>({...l,tracks:l.tracks.filter(x=>x.id!==t.id)}))}/>
   {showEdit&&<Sheet title={list.name} close={()=>setShowEdit(false)}>
