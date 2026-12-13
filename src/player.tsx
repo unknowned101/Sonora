@@ -284,7 +284,7 @@ export function PlayerProvider({children}:{children:ReactNode}){
    setQueue(list);s.current.queue=list;void load(x)
   },
   toggle:()=>{
-   if(!cur||loading)return;
+   if(!cur)return;
    if(!a.currentSrc||a.error){void load(cur);return}
    if(a.paused)void a.play().then(()=>setErr('')).catch(e=>setErr(playError(e)));else a.pause()
   },

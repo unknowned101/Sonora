@@ -315,7 +315,7 @@ function FullPlayer({close}:{close:()=>void}){
    <div className="ctrl">
     <button className="ic" aria-label="Repetir" onClick={p.cycle}><span className={p.repeat!=='off'?'lit':''}><I n="repeat"/></span></button>
     <button className="ic" aria-label="Anterior" onClick={p.prev}><I n="prev" s={30}/></button>
-    <button className="play big" aria-label={p.playing?'Pausar':'Reproducir'} onClick={p.toggle} disabled={p.loading&&!p.playing}><I n={p.playing?'pause':'play'} s={34}/></button>
+    <button className="play big" aria-label={p.playing?'Pausar':'Reproducir'} onClick={p.toggle}><I n={p.playing?'pause':'play'} s={34}/></button>
     <button className="ic" aria-label="Siguiente" onClick={p.next}><I n="next" s={30}/></button>
     <button className="ic" aria-label="Cola" onClick={()=>setShowQueue(true)}><span className="qbadge"><I n="queue"/>{p.queue.length>0&&<sup>{p.queue.length}</sup>}</span></button>
    </div>
@@ -337,9 +337,11 @@ function PlayerDock(){const player=usePlayer(),[showLyrics,setShowLyrics]=useSta
  if(!player.cur)return null;
  return <>
   <div className="mini"><button className="hit" aria-label="Abrir reproductor" onClick={()=>setFull(true)}><Cover src={player.cur.cover} s={44} t={player.cur.title} r={4}/><span className="meta"><b>{player.cur.title}</b><small>{player.err||player.cur.artist}</small></span></button>
-   <button className="ic" aria-label="Letra" onClick={()=>setShowLyrics(true)}><I n="lyrics"/></button>
-   <button className="ic" aria-label="Agregar a una playlist" onClick={()=>setShowAdd(true)}><I n="plus" s={22}/></button>
-   <button className="ic" aria-label={player.playing?'Pausar':'Reproducir'} onClick={player.toggle}><I n={player.playing?'pause':'play'}/></button>
+   <button className="ic" aria-label="Anterior" onClick={player.prev}><I n="prev" s={21}/></button>
+   <button className="ic" aria-label={player.playing?'Pausar':'Reproducir'} onClick={player.toggle}><I n={player.playing?'pause':'play'} s={22}/></button>
+   <button className="ic" aria-label="Siguiente" onClick={player.next}><I n="next" s={21}/></button>
+   <button className="ic" aria-label="Letra" onClick={()=>setShowLyrics(true)}><I n="lyrics" s={21}/></button>
+   <button className="ic" aria-label="Agregar a una playlist" onClick={()=>setShowAdd(true)}><I n="plus" s={20}/></button>
    <i className="bar" style={{width:(player.dur?player.t/player.dur*100:0)+'%'}}/>
   </div>
   {full&&<FullPlayer close={()=>setFull(false)}/>}
