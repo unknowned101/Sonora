@@ -67,7 +67,7 @@ export function Row({t,q,extra,n,onRemove}:{t:Track;q:Track[];extra?:(close:()=>
  const canDownload=!t.local&&(t.downloadable||!!t.audio||!!t.resolve||t.src==='adapter');
  return <div className={'row'+(ok?'':' off')+(P.cur?.id===t.id?' on':'')}>
   {n!==undefined&&<span className="num">{n}</span>}
-  <button className="hit" onClick={()=>{if(ok)P.play(t,q)}} aria-label={'Reproducir '+t.title}><Cover src={t.cover} t={t.title}/><span className="meta"><b>{t.title}</b><small>{t.artist}{why&&<em> · {why}</em>}{pr!==null&&<em> · {Math.round(pr*100)}%</em>}{e&&<em> · {e}</em>}</small></span></button>
+  <button className="hit" onClick={()=>{if(ok)P.play(t,q)}} aria-label={'Reproducir '+t.title}><Cover src={t.cover} t={t.title}/><span className="meta"><b>{t.title}</b><small>{t.artist}{why&&<em> · {why}</em>}{dl&&<em> · Descargada</em>}{pr!==null&&<em> · {Math.round(pr*100)}%</em>}{e&&<em> · {e}</em>}</small></span></button>
   {ok?<button className="ic" aria-label="Más opciones" onClick={()=>setMenu(true)}><I n="more" s={20}/></button>:<a className="ext" href={t.ext||youtubeLink(t)} target="_blank" rel="noreferrer">{t.ext?'Abrir':'YouTube'}</a>}
   {menu&&<Sheet title={t.title} close={close}>{!pick?<>
     <button className="opt" onClick={()=>{toggleFav();close()}}><I n="heart" fill={fav}/>{fav?'Quitar de favoritos':'Agregar a favoritos'}</button>

@@ -37,7 +37,7 @@ export function PlayerProvider({children}:{children:ReactNode}){
  const seq=useRef(0),obj=useRef(''),unlocked=useRef(false),retried=useRef(false);
  const [cur,setCur]=useState<Track>(),[playing,setPlaying]=useState(false),[loading,setLoading]=useState(false),
   [t,setT]=useState(0),[dur,setDur]=useState(0),[queue,setQueue]=useState<Track[]>([]),[shuffle,setShuffle]=useState(false),
-  [repeat,setRepeat]=useState<Rep>('off'),[err,setErr]=useState(''),[,setHist]=useStored<Track[]>('history',[]);
+  [repeat,setRepeat]=useState<Rep>('off'),[err,setErr]=useState(''),[,setHist]=useStored<Track[]>('history',[]),[downloaded]=useStored<Track[]>('downloads',[]);
  const s=useRef({queue,cur,shuffle,repeat});s.current={queue,cur,shuffle,repeat};
 
  function upNext():Track|undefined{
@@ -126,8 +126,9 @@ export function PlayerProvider({children}:{children:ReactNode}){
 
   // Adapter tracks carry a direct CDN URL. Start it inside the click handler
   // (before any await) so Android's user-gesture requirement is satisfied.
-  // Offline we skip it and go straight to the downloaded copy.
-  const direct=navigator.onLine?x.audio:undefined;
+  // If this exact track is downloaded, or we are offline, use the saved blob.
+  const saved=downloaded.some(d=>d.id===x.id);
+  const direct=(!saved&&navigator.onLine)?x.audio:undefined;
   if(direct){
    a.src=direct;
    a.load();

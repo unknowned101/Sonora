@@ -279,7 +279,7 @@ function FullPlayer({close}:{close:()=>void}){
     <button className="ic" aria-label="Más opciones" onClick={()=>setMenu(true)}><I n="more"/></button>
    </div>
    <Cover src={cur.cover} s="min(78vw,340px)" t={cur.title} r={14}/>
-   <div className="np"><div><b>{cur.title}</b><small>{p.err||cur.artist}{pr!==null&&` · ${Math.round(pr*100)}%`}{msg&&` · ${msg}`}</small></div>
+   <div className="np"><div><b>{cur.title}</b><small>{p.err||cur.artist}{dl&&' · Descargada'}{pr!==null&&` · ${Math.round(pr*100)}%`}{msg&&` · ${msg}`}</small></div>
     <button className="ic" aria-label={fav?'Quitar de favoritos':'Agregar a favoritos'} onClick={toggleFav}><span className={fav?'lit':''}><I n="heart" fill={fav}/></span></button>
    </div>
    <input className="seek" type="range" min={0} max={p.dur||0} step="0.1" value={Math.min(p.t,p.dur||p.t)} aria-label="Progreso de la canción" onChange={e=>p.seek(Number(e.target.value))} style={{'--p':pct+'%'} as CSSProperties}/>
