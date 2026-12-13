@@ -8,7 +8,8 @@ export const playable=(t:Track)=>!!(t.audio||t.local||t.resolve||t.src==='adapte
 type Rep='off'|'one'|'all';
 type P={cur?:Track;playing:boolean;loading:boolean;t:number;dur:number;queue:Track[];shuffle:boolean;repeat:Rep;err:string;
  play:(t:Track,q?:Track[])=>void;toggle:()=>void;next:()=>void;prev:()=>void;seek:(s:number)=>void;vol:(v:number)=>void;
- setShuffle:(b:boolean)=>void;cycle:()=>void;enqueue:(t:Track)=>void};
+ setShuffle:(b:boolean)=>void;cycle:()=>void;enqueue:(t:Track)=>void;jump:(i:number)=>void;
+ moveInQueue:(from:number,to:number)=>void;removeFromQueue:(id:string)=>void;playNext:(t:Track)=>void};
 const Ctx=createContext<P>(null!);export const usePlayer=()=>useContext(Ctx);
 
 // 120 ms of silence. Android WebView only grants media playback after a real
@@ -27,11 +28,40 @@ export function PlayerProvider({children}:{children:ReactNode}){
  const audioRef=useRef<HTMLAudioElement|null>(null);
  if(!audioRef.current)audioRef.current=new Audio();
  const a=audioRef.current;
+ // A second, hidden element keeps the next track's bytes in the HTTP cache so
+ // advancing feels instant (no silence between songs).
+ const preRef=useRef<HTMLAudioElement|null>(null);
+ if(!preRef.current)preRef.current=new Audio();
+ const pre=preRef.current;
+ const warmed=useRef('');
  const seq=useRef(0),obj=useRef(''),unlocked=useRef(false),retried=useRef(false);
  const [cur,setCur]=useState<Track>(),[playing,setPlaying]=useState(false),[loading,setLoading]=useState(false),
   [t,setT]=useState(0),[dur,setDur]=useState(0),[queue,setQueue]=useState<Track[]>([]),[shuffle,setShuffle]=useState(false),
   [repeat,setRepeat]=useState<Rep>('off'),[err,setErr]=useState(''),[,setHist]=useStored<Track[]>('history',[]);
  const s=useRef({queue,cur,shuffle,repeat});s.current={queue,cur,shuffle,repeat};
+
+ function upNext():Track|undefined{
+  const {queue:q,cur:c,repeat:rp}=s.current;
+  if(!q.length)return;
+  const i=q.findIndex(x=>x.id===c?.id);
+  if(i<0)return q[0];
+  if(i+1<q.length)return q[i+1];
+  if(rp==='all')return q[0];
+  return undefined;
+ }
+
+ function warm(x?:Track){
+  if(!x||x.local||!navigator.onLine)return;
+  const use=(url:string|null)=>{
+   if(!url||warmed.current===url)return;
+   warmed.current=url;
+   pre.src=url;
+   try{pre.load()}catch{}
+  };
+  if(x.audio){getBlob(x.id).then(b=>{if(!b)use(x.audio!)}).catch(()=>use(x.audio!));return}
+  if(x.resolve===true||x.src==='adapter')resolveMedia(x.id,x).then(use).catch(()=>{});
+ }
+
 
  // Keep the element attached to the document. Some Android WebView builds
  // pause or reject playback for detached/media elements when the app is
@@ -43,6 +73,11 @@ export function PlayerProvider({children}:{children:ReactNode}){
   a.setAttribute('playsinline','');
   a.style.display='none';
   document.body.appendChild(a);
+  pre.preload='auto';
+  pre.muted=true;
+  pre.setAttribute('playsinline','');
+  pre.style.display='none';
+  document.body.appendChild(pre);
   const unlock=()=>{
    if(unlocked.current||a.currentSrc||a.src)return;
    unlocked.current=true;
@@ -61,6 +96,7 @@ export function PlayerProvider({children}:{children:ReactNode}){
    document.removeEventListener('pointerdown',unlock,true);
    document.removeEventListener('touchstart',unlock,true);
    a.pause();a.remove();
+   pre.pause();pre.removeAttribute('src');pre.load();pre.remove();
   };
  },[]);
 
@@ -82,6 +118,7 @@ export function PlayerProvider({children}:{children:ReactNode}){
   retried.current=false;
   // Publish the selection synchronously so the dock appears immediately.
   setCur(x);setLoading(true);setPlaying(false);setErr('');setT(0);setDur(0);
+  s.current.cur=x;
   a.pause();
   a.removeAttribute('crossorigin');
   unlockAudio();
@@ -89,7 +126,8 @@ export function PlayerProvider({children}:{children:ReactNode}){
 
   // Adapter tracks carry a direct CDN URL. Start it inside the click handler
   // (before any await) so Android's user-gesture requirement is satisfied.
-  const direct=x.audio;
+  // Offline we skip it and go straight to the downloaded copy.
+  const direct=navigator.onLine?x.audio:undefined;
   if(direct){
    a.src=direct;
    a.load();
@@ -109,6 +147,7 @@ export function PlayerProvider({children}:{children:ReactNode}){
     obj.current=url;
     a.src=url;
     a.load();
+    setErr('');
     setHist(h=>[x,...h.filter(y=>y.id!==x.id)].slice(0,50));
     try{await a.play()}catch(e){if(n===seq.current)setErr(playError(e))}
     return;
@@ -153,6 +192,9 @@ export function PlayerProvider({children}:{children:ReactNode}){
   e.forEach(([n,f])=>a.addEventListener(n,f));
   return()=>e.forEach(([n,f])=>a.removeEventListener(n,f))
  },[]);
+
+ // Preload the upcoming track whenever the queue or current song changes.
+ useEffect(()=>{warm(upNext())},[cur,queue,repeat]);
 
  // If a direct CDN link is rejected (expired token, regional block, etc.)
  // transparently resolve a fresh media URL once before surfacing an error.
@@ -243,6 +285,25 @@ export function PlayerProvider({children}:{children:ReactNode}){
    if(!playable(x))return;
    const list=s.current.queue.some(y=>y.id===x.id)?s.current.queue:[...s.current.queue,x];
    setQueue(list);s.current.queue=list
+  },
+  jump:i=>{const q=s.current.queue;if(q[i])void load(q[i])},
+  moveInQueue:(from,to)=>{
+   const q=[...s.current.queue];
+   if(from<0||from>=q.length||to<0||to>=q.length||from===to)return;
+   const [item]=q.splice(from,1);
+   q.splice(to,0,item);
+   s.current.queue=q;setQueue(q)
+  },
+  removeFromQueue:id=>{
+   const q=s.current.queue.filter(x=>x.id!==id);
+   s.current.queue=q;setQueue(q)
+  },
+  playNext:x=>{
+   if(!playable(x))return;
+   const q=s.current.queue.filter(y=>y.id!==x.id);
+   const i=q.findIndex(y=>y.id===s.current.cur?.id);
+   q.splice(i<0?0:i+1,0,x);
+   s.current.queue=q;setQueue(q)
   }};
  return <Ctx.Provider value={v}>{children}</Ctx.Provider>
 }
