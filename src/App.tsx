@@ -1,7 +1,7 @@
 import {useEffect,useRef,useState,type CSSProperties,type ReactNode} from 'react';
 import {Track,PL} from './lib/types';
 import {PlayerProvider,usePlayer} from './player';
-import {useStored,usage,delBlob,putBlob} from './lib/store';
+import {useStored,usage,delBlob,putBlob,getBlob} from './lib/store';
 import {fetchItems} from './services/catalogAdapter';
 import type {CatalogItem} from './services/catalogAdapter';
 import {useLyrics} from './lib/lyrics';
@@ -122,9 +122,10 @@ function ArtistPage({name}:{name:string}){
  const exact=items.filter(t=>(t.artist||'').toLowerCase().replace(/\s*-\s*topic$/i,'').trim()===key);
  const tracks=exact.length>=3?exact:items;
  const cover=tracks.find(t=>t.cover)?.cover;
+ const inList=!!P.cur&&tracks.some(t=>t.id===P.cur?.id),isPlaying=inList&&P.playing;
  return <><header className="top"><button className="ic" aria-label="Volver" onClick={()=>history.length>1?history.back():go('#/library')}><I n="back"/></button><h1>Artista</h1></header>
   <div className="hero" style={{'--img':cover?`url("${cover}")`:undefined} as CSSProperties}><Cover src={cover} s="min(46vw,190px)" t={name} r={95}/><h1>{name}</h1><small>{tracks.length} canciones</small></div>
-  <div className="actions"><button className="play" aria-label="Reproducir todo" disabled={!tracks.length} onClick={()=>tracks.length&&P.play(tracks[0],tracks)}><I n="play" s={26}/></button></div>
+  <div className="actions"><button className="play" aria-label={isPlaying?'Pausar':'Reproducir todo'} disabled={!tracks.length} onClick={()=>{if(!tracks.length)return;if(inList)P.toggle();else P.play(tracks[0],tracks)}}><I n={isPlaying?'pause':'play'} s={26}/></button></div>
   {busy&&<p className="note">Buscando canciones…</p>}
   {error&&<p className="note">{error}</p>}
   {!busy&&!error&&!tracks.length&&<p className="note">No encontramos canciones de este artista.</p>}
@@ -139,11 +140,15 @@ function PlaylistPage({id}:{id:string}){
  const list=playlists.find(x=>x.id===id);
  if(!list)return <><header className="top"><button className="ic" aria-label="Volver" onClick={()=>go('#/library')}><I n="back"/></button><h1>Playlist</h1></header><p className="note">Esta playlist ya no existe.</p></>;
  const update=(f:(l:PL)=>PL)=>setPlaylists(p=>p.map(l=>l.id===id?f(l):l));
- const canDownload=(t:Track)=>!t.local&&(t.downloadable||!!t.audio||!!t.resolve||t.src==='adapter');
  const runDownload=async()=>{
   if(!list||dlProg)return;
-  const have=new Set(downloads.map(t=>t.id)),seen=new Set<string>();
-  const targets=list.tracks.filter(t=>{if(!canDownload(t)||have.has(t.id)||seen.has(t.id))return false;seen.add(t.id);return true});
+  if(!navigator.onLine){setDlMsg('No hay WiFi. Conectate para descargar.');return}
+  const have=new Set(downloads.map(t=>t.id)),seen=new Set<string>(),targets:Track[]=[];
+  for(const t of list.tracks){
+   if(t.local||seen.has(t.id))continue;seen.add(t.id);
+   if(have.has(t.id)){const b=await getBlob(t.id).catch(()=>null);if(b)continue}
+   targets.push(t);
+  }
   if(!targets.length){setDlMsg(list.tracks.length?'Las canciones de esta playlist ya están descargadas.':'Esta playlist no tiene canciones.');return}
   setDlMsg('');setDlProg({done:0,total:targets.length,frac:0});
   let saved=downloads.slice(),ok=0,fail=0;
@@ -156,9 +161,10 @@ function PlaylistPage({id}:{id:string}){
   setDlProg(null);
   setDlMsg(fail?`${ok} descargadas y ${fail} no se pudieron descargar.`:`${ok} canciones descargadas.`);
  };
+ const inList=!!P.cur&&list.tracks.some(t=>t.id===P.cur?.id),isPlaying=inList&&P.playing;
  return <><header className="top"><button className="ic" aria-label="Volver" onClick={()=>history.length>1?history.back():go('#/library')}><I n="back"/></button><h1>Playlist</h1><button className="ic" aria-label="Opciones" onClick={()=>setShowEdit(true)}><I n="more"/></button></header>
   <div className="hero" style={{'--img':(list.cover||list.tracks.find(t=>t.cover)?.cover)?`url("${list.cover||list.tracks.find(t=>t.cover)?.cover}")`:undefined} as CSSProperties}><PlaylistCover list={list} s="min(52vw,210px)" r={10}/><h1>{list.name}</h1><small>{list.tracks.length} canciones</small></div>
-  <div className="actions"><button className="play" aria-label="Reproducir todo" disabled={!list.tracks.length} onClick={()=>list.tracks.length&&P.play(list.tracks[0],list.tracks)}><I n="play" s={26}/></button>
+  <div className="actions"><button className="play" aria-label={isPlaying?'Pausar':'Reproducir todo'} disabled={!list.tracks.length} onClick={()=>{if(!list.tracks.length)return;if(inList)P.toggle();else P.play(list.tracks[0],list.tracks)}}><I n={isPlaying?'pause':'play'} s={26}/></button>
    <button className="btn ghost dlpl" disabled={!!dlProg||!list.tracks.length} onClick={runDownload}><I n="download" s={18}/>{dlProg?`Descargando ${Math.round(((dlProg.done+dlProg.frac)/dlProg.total)*100)}%`:'Descargar playlist'}</button>
   </div>
   {dlProg&&<p className="note">{dlProg.done} de {dlProg.total} canciones · se descargan una por una</p>}
@@ -184,7 +190,7 @@ function Downloads(){
  useEffect(()=>{void usage().then(setBytes)},[downloads]);
  const remove=async(t:Track)=>{await delBlob(t.id);setDownloads(d=>d.filter(x=>x.id!==t.id))};
  const mb=(bytes/1024/1024).toFixed(1);
- return <><div className="card"><b>Descargas</b><p className="muted">{downloads.length} canciones · {mb} MB usados</p><p className="muted">Se reproducen sin conexión.</p></div>
+ return <><div className="card"><b>Descargas</b><p className="muted">{downloads.length} canciones · {mb} MB usados</p><p className="muted">Se reproducen sin conexión. La papelera borra el archivo del almacenamiento del teléfono.</p></div>
   {!downloads.length&&<p className="note">Todavía no descargaste canciones. Abrí el menú de una canción y elegí “Descargar”.</p>}
   <div>{downloads.map(t=><div className="row" key={t.id}><button className="hit" onClick={()=>downloads.length&&P.play(t,downloads)} aria-label={'Reproducir '+t.title}><Cover src={t.cover} t={t.title}/><span className="meta"><b>{t.title}</b><small>{t.artist} · Descargada</small></span></button><button className="ic" aria-label="Quitar descarga" onClick={()=>remove(t)}><I n="trash" s={20}/></button></div>)}</div>
  </>;
@@ -321,7 +327,7 @@ function FullPlayer({close}:{close:()=>void}){
    <button className="opt" onClick={()=>{setMenu(false);close();location.hash='#/artist/'+encodeURIComponent(cur.artist)}}><I n="search"/>Ver artista</button>
    <button className="opt" onClick={()=>{p.playNext(cur);setMenu(false)}}><I n="next"/>Reproducir a continuación</button>
    <button className="opt" onClick={()=>setPick(true)}><I n="plus"/>Agregar a una playlist</button>
-   {!cur.local&&(dl?<button className="opt" onClick={unsave}><I n="trash"/>Quitar descarga</button>:<button className="opt" onClick={save}><I n="download"/>Descargar para usar sin conexión</button>)}
+   {!cur.local&&(dl?<button className="opt" onClick={unsave}><I n="trash"/>Eliminar del dispositivo</button>:<button className="opt" onClick={save}><I n="download"/>Descargar para usar sin conexión</button>)}
    <button className="opt" onClick={()=>{setMenu(false);setShowQueue(true)}}><I n="queue"/>Ver cola de reproducción</button>
   </>:<>{pls.length?pls.map(l=><button key={l.id} className="opt" onClick={()=>{setPls(ps=>ps.map(x=>x.id===l.id&&!x.tracks.some(y=>y.id===cur.id)?{...x,tracks:[...x.tracks,cur]}:x));setPick(false);setMenu(false)}}><PlaylistCover list={l} s={40}/>{l.name}</button>):<p className="muted">Creá una playlist desde Biblioteca.</p>}</>}</Sheet>}
  </>;

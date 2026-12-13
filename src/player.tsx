@@ -38,6 +38,8 @@ export function PlayerProvider({children}:{children:ReactNode}){
  const [cur,setCur]=useState<Track>(),[playing,setPlaying]=useState(false),[loading,setLoading]=useState(false),
   [t,setT]=useState(0),[dur,setDur]=useState(0),[queue,setQueue]=useState<Track[]>([]),[shuffle,setShuffle]=useState(false),
   [repeat,setRepeat]=useState<Rep>('off'),[err,setErr]=useState(''),[,setHist]=useStored<Track[]>('history',[]),[downloaded]=useStored<Track[]>('downloads',[]);
+ const dls=useRef<Set<string>>(new Set());
+ dls.current=new Set(downloaded.map(t=>t.id));
  const s=useRef({queue,cur,shuffle,repeat});s.current={queue,cur,shuffle,repeat};
 
  function upNext():Track|undefined{
@@ -127,7 +129,7 @@ export function PlayerProvider({children}:{children:ReactNode}){
   // Adapter tracks carry a direct CDN URL. Start it inside the click handler
   // (before any await) so Android's user-gesture requirement is satisfied.
   // If this exact track is downloaded, or we are offline, use the saved blob.
-  const saved=downloaded.some(d=>d.id===x.id);
+  const saved=dls.current.has(x.id);
   const direct=(!saved&&navigator.onLine)?x.audio:undefined;
   if(direct){
    a.src=direct;
@@ -155,9 +157,14 @@ export function PlayerProvider({children}:{children:ReactNode}){
    }
    if(direct)return;
 
+   if(!navigator.onLine){
+    setErr('No hay WiFi. Esta canción no está descargada.');
+    setLoading(false);
+    return;
+   }
    const src=(x.resolve===true||x.src==='adapter')?await resolveMedia(x.id,x).catch(()=>null):x.audio;
    if(n!==seq.current)return;
-   if(!src){setErr('Audio no disponible para esta pista.');return}
+   if(!src){setErr('No hay WiFi o el audio no está disponible. Descargala para escucharla sin conexión.');return}
    a.src=src;
    a.load();
    setHist(h=>[x,...h.filter(y=>y.id!==x.id)].slice(0,50));
@@ -174,7 +181,9 @@ export function PlayerProvider({children}:{children:ReactNode}){
   if(auto&&rp==='one'){a.currentTime=0;void a.play().catch(()=>setErr('No se pudo reanudar el audio.'));return}
   if(auto&&localStorage.getItem('autoplay')==='0')return;
   let j=sh&&dir===1?Math.floor(Math.random()*q.length):q.findIndex(x=>x.id===c?.id)+dir;
-  if(j>=q.length){if(rp==='all')j=0;else{setPlaying(false);return}}if(j<0)j=q.length-1;void load(q[j]);
+  if(j>=q.length){if(rp==='all')j=0;else{setPlaying(false);return}}if(j<0)j=q.length-1;
+  if(!navigator.onLine&&!dls.current.has(q[j].id)){setPlaying(false);setErr('No hay WiFi. La siguiente canción no está descargada.');return}
+  void load(q[j]);
  }
 
  useEffect(()=>{
@@ -203,6 +212,7 @@ export function PlayerProvider({children}:{children:ReactNode}){
   const recover=()=>{
    const c=s.current.cur;
    if(!c||retried.current)return;
+   if(!navigator.onLine){if(!dls.current.has(c.id))setErr('No hay WiFi. Esta canción no está descargada.');return}
    if(!a.currentSrc&&!a.src)return;
    const code=a.error?.code;
    if(code===1)return; // MEDIA_ERR_ABORTED: caused by us changing the source.
@@ -226,27 +236,27 @@ export function PlayerProvider({children}:{children:ReactNode}){
  // MediaStyle notification and the HyperOS/HyperIsland media card, which the
  // plain WebView Media Session API cannot do inside a Capacitor app.
  useEffect(()=>{if(!cur)return;
-  const meta={title:cur.title,artist:cur.artist,album:cur.album||'',artwork:cur.cover?[{src:cur.cover}]:[]};
+  const meta={title:cur.title,artist:cur.artist,album:cur.album||'',artwork:(cur.cover&&(cur.cover.startsWith('data:')||navigator.onLine))?[{src:cur.cover}]:[]};
   try{
    if('mediaSession' in navigator)navigator.mediaSession.metadata=new MediaMetadata(meta);
   }catch{}
-  MediaSession.setMetadata(meta).catch(()=>{});
+  try{MediaSession.setMetadata(meta).catch(()=>{})}catch{}
  },[cur]);
 
  useEffect(()=>{
-  MediaSession.setPlaybackState({playbackState:playing?'playing':'paused'}).catch(()=>{});
+  try{MediaSession.setPlaybackState({playbackState:playing?'playing':'paused'}).catch(()=>{})}catch{}
   try{if('mediaSession' in navigator)navigator.mediaSession.playbackState=playing?'playing':'paused'}catch{}
  },[playing]);
 
  useEffect(()=>{
   if(!dur)return;
-  MediaSession.setPositionState({duration:dur,position:Math.min(t,dur),playbackRate:1}).catch(()=>{});
+  try{MediaSession.setPositionState({duration:dur,position:Math.min(t,dur),playbackRate:1}).catch(()=>{})}catch{}
  },[t,dur]);
 
  // Register native media-button / notification actions once.
  useEffect(()=>{
   const on=(action:'play'|'pause'|'previoustrack'|'nexttrack'|'stop'|'seekbackward'|'seekforward'|'seekto',handler:(d:{seekTime?:number|null})=>void)=>{
-   MediaSession.setActionHandler({action},handler).catch(()=>{});
+   try{MediaSession.setActionHandler({action},handler).catch(()=>{})}catch{}
   };
   on('play',()=>{void a.play().catch(()=>{})});
   on('pause',()=>a.pause());

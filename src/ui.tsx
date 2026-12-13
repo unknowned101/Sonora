@@ -48,17 +48,24 @@ export function PlaylistCover({list,s=52,r=6}:{list:PL;s?:number|string;r?:numbe
 export function Sheet({title,close,children}:{title?:string;close:()=>void;children:ReactNode}){useEffect(()=>pushBack(close),[close]);return <div className="scrim" onClick={close}><div className="sheet" onClick={e=>e.stopPropagation()}><i className="grab"/>{title&&<h3>{title}</h3>}{children}</div></div>}
 export function PlaylistOptions({track,onDone}:{track:Track;onDone:()=>void}){
  const [pls,setPls]=useStored<PL[]>('playlists',[]);
- return <>{pls.length?pls.map(l=><button key={l.id} className="opt" onClick={()=>{setPls(p=>p.map(x=>x.id===l.id&&!x.tracks.some(y=>y.id===track.id)?{...x,tracks:[...x.tracks,track]}:x));onDone()}}><PlaylistCover list={l} s={40}/>{l.name}</button>):<p className="muted">Creá una playlist desde Biblioteca.</p>}</>;
+ const toggle=(list:PL)=>setPls(p=>p.map(x=>x.id===list.id?{...x,tracks:list.tracks.some(y=>y.id===track.id)?x.tracks.filter(y=>y.id!==track.id):[...x.tracks,track]}:x));
+ return <>{pls.length?<>
+  {pls.map(l=>{const inside=l.tracks.some(y=>y.id===track.id);return <button key={l.id} className="opt" onClick={()=>toggle(l)}><PlaylistCover list={l} s={40}/><span style={{flex:1}}>{l.name}</span>{inside&&<span className="lit"><I n="check" s={18}/></span>}</button>})}
+  <button className="btn ghost" onClick={onDone}>Listo</button>
+ </>:<p className="muted">Creá una playlist desde Biblioteca.</p>}</>;
 }
 export function Ask({title,init='',ok,close,cta='Guardar'}:{title:string;init?:string;ok:(v:string)=>void;close:()=>void;cta?:string}){const [v,setV]=useState(init);return <Sheet title={title} close={close}><input autoFocus value={v} onChange={e=>setV(e.target.value)}/><button className="btn" disabled={!v.trim()} onClick={()=>{ok(v.trim());close()}}>{cta}</button></Sheet>}
 export function Confirm({title,ok,close,cta}:{title:string;ok:()=>void;close:()=>void;cta:string}){return <Sheet title={title} close={close}><button className="btn danger" onClick={()=>{ok();close()}}>{cta}</button><button className="opt" onClick={close}>Cancelar</button></Sheet>}
 export async function download(t:Track,prog:(n:number)=>void){
  const src=t.dl||t.audio||((t.resolve||t.src==='adapter')?await resolveMedia(t.id,t):null);
  if(!src)throw new Error('Sin audio para descargar');
- const r=await fetch(src);if(!r.ok||!r.body)throw new Error('Descarga no permitida');
- const tot=+(r.headers.get('content-length')||0),rd=r.body.getReader(),ch:Uint8Array[]=[];let n=0;
- for(;;){const {done,value}=await rd.read();if(done)break;ch.push(value);n+=value.length;prog(tot?n/tot:.5)}
- await putBlob(t.id,new Blob(ch as BlobPart[],{type:r.headers.get('content-type')||'audio/mpeg'}))
+ const ctrl=new AbortController(),timer=setTimeout(()=>ctrl.abort(),45000);
+ try{
+  const r=await fetch(src,{signal:ctrl.signal});if(!r.ok||!r.body)throw new Error('Descarga no permitida');
+  const tot=+(r.headers.get('content-length')||0),rd=r.body.getReader(),ch:Uint8Array[]=[];let n=0;
+  for(;;){const {done,value}=await rd.read();if(done)break;ch.push(value);n+=value.length;prog(tot?n/tot:.5)}
+  await putBlob(t.id,new Blob(ch as BlobPart[],{type:r.headers.get('content-type')||'audio/mpeg'}))
+ }finally{clearTimeout(timer)}
 }
 export function useFav(t?:Track){const [favs,setFavs]=useStored<Track[]>('favs',[]);const on=!!t&&favs.some(x=>x.id===t.id);return [on,()=>t&&setFavs(f=>on?f.filter(x=>x.id!==t.id):[t,...f])] as const}
 export function Row({t,q,extra,n,onRemove}:{t:Track;q:Track[];extra?:(close:()=>void)=>ReactNode;n?:number;onRemove?:()=>void}){
@@ -76,7 +83,7 @@ export function Row({t,q,extra,n,onRemove}:{t:Track;q:Track[];extra?:(close:()=>
     <button className="opt" onClick={()=>{P.enqueue(t);close()}}><I n="queue"/>Agregar al final de la cola</button>
     <button className="opt" onClick={()=>setPick(true)}><I n="plus"/>Agregar a una playlist</button>
     {onRemove&&<button className="opt" onClick={()=>{onRemove();close()}}><I n="trash"/>Quitar de esta playlist</button>}
-    {canDownload&&(dl?<button className="opt" onClick={async()=>{await delBlob(t.id);setDls(d=>d.filter(x=>x.id!==t.id));close()}}><I n="trash"/>Quitar descarga</button>:<button className="opt" onClick={async()=>{close();setPr(0);setE('');try{await download(t,setPr);setDls(d=>[t,...d.filter(x=>x.id!==t.id)])}catch{setE('No se pudo descargar')}setPr(null)}}><I n="download"/>Descargar</button>)}
+    {canDownload&&(dl?<button className="opt" onClick={async()=>{await delBlob(t.id);setDls(d=>d.filter(x=>x.id!==t.id));close()}}><I n="trash"/>Eliminar del dispositivo</button>:<button className="opt" onClick={async()=>{close();setPr(0);setE('');try{await download(t,setPr);setDls(d=>[t,...d.filter(x=>x.id!==t.id)])}catch{setE('No se pudo descargar')}setPr(null)}}><I n="download"/>Descargar</button>)}
     {extra?.(close)}
    </>:<PlaylistOptions track={t} onDone={close}/>}</Sheet>}
  </div>
